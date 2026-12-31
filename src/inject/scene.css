@@ -1,0 +1,72 @@
+:host {
+  all: initial !important; display: block !important; position: relative !important;
+  min-width: 0 !important; max-width: 100% !important; box-sizing: border-box !important;
+  grid-column: 1 / -1 !important; flex: 0 1 100% !important; clear: both !important;
+  color-scheme: normal !important; direction: ltr !important; unicode-bidi: isolate !important;
+}
+:host([data-yezhou-scene="float"]) {
+  position: fixed !important; z-index: 2147483630 !important; margin: 0 !important;
+  top: var(--yz-top, 12px) !important; left: var(--yz-left, 12px) !important;
+  width: min(376px, 100vw - 24px) !important; max-height: 86dvh !important;
+}
+:host::before, :host::after { display: none !important; content: none !important }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+.panel {
+  --ink: #1c3533; --paper: #fff; --muted: #546965; --line: #d8e4e1; --wash: #eef5f3; --brand: #08796f;
+  color: var(--ink); color-scheme: light; -webkit-text-fill-color: currentColor; text-align: start;
+  font: 15px/1.62 system-ui, 'Microsoft YaHei', sans-serif; letter-spacing: normal; word-spacing: normal;
+  user-select: text; overflow-wrap: anywhere; white-space: normal; position: relative; min-width: 0;
+  container-type: inline-size; margin-inline: auto; padding: 0; isolation: isolate;
+}
+.panel.dark { --ink: #edf5f3; --paper: #1c2929; --muted: #afc5c0; --line: #415957; --wash: #304644; --brand: #77d7c7; color-scheme: dark }
+.panel.float { border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 9px 38px #102e3930, 0 1px 4px #102e3914; overflow: auto; max-height: 86dvh; overscroll-behavior: contain; background: var(--paper) }
+.head, .info, .controls, .transport { display: flex; align-items: center; gap: 8px }
+.head { padding: 11px 13px; gap: 10px; background: var(--paper); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; cursor: grab; touch-action: none; user-select: none }
+.head strong { min-width: 0; flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.head span { font-size: 12px; color: var(--brand); font-weight: 650; flex-shrink: 0 }
+.moving, .moving .head { cursor: grabbing }
+.art { position: relative; overflow: clip; max-height: max(75dvh, min(75cqw, 800px)); background: var(--paper); min-width: 0; color: var(--ink) }
+.art svg { display: block; width: 100%; height: 100%; position: absolute; inset: 0; overflow: hidden; pointer-events: none; user-select: none }
+.glass { position: absolute; max-height: none; z-index: 1; pointer-events: none; background: transparent }
+.glass.cover { background: var(--paper); pointer-events: auto }
+.art .point { position: absolute; pointer-events: auto; border-radius: 50%; transform: translate(-50%,-50%); width: clamp(17px,2.3cqw,28px); height: auto; aspect-ratio: 1; background: var(--paper); box-shadow: 0 0 0 1.5px var(--brand), 0 2px 5px #15413921; color: var(--brand); font-weight: 700; font-size: clamp(10px,1.25cqw,14px); padding: 0 }
+.art .point:hover, .art .point[aria-current] { background: var(--brand); color: var(--paper); box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--brand) }
+.art .point:focus-visible { outline-offset: 6px }
+@container (max-width: 410px) { .art .point { display: none } }
+.track { position: absolute; inset: auto 2% 2%; display: flex; gap: 6px; justify-content: center; overflow: hidden; padding: 5px; user-select: none }
+.track span { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 3px 12px; font-weight: 570; color: var(--muted); box-shadow: 0 1px 4px #17343419; font-size: clamp(12px,1.5cqw,17px) }
+.track span.current { background: var(--brand); border-color: var(--brand); color: var(--paper) }
+.glass .replacement { position: absolute; inset: 0; display: grid; align-items: center; justify-items: center; padding: 1em; overflow: auto; white-space: pre-wrap; font-size: clamp(16px, 3cqw, 28px) }
+.info { gap: 10px; color: var(--muted); align-items: baseline; margin-block: 3px 5px }
+.info strong { color: var(--ink); font-weight: 630; font-size: 15px; line-height: 1.45; flex: 1 }
+.info small { flex: none; font-size: 12px; letter-spacing: .02em; font-variant-numeric: tabular-nums; color: var(--brand); font-weight: 620 }
+.sheet { border-top: 1px solid var(--line); margin-top: 6px; padding-block: 9px 12px; position: relative; background: var(--paper); color: var(--ink) }
+.copy, .caption { white-space: pre-wrap; max-height: min(35dvh, 330px); overflow: auto; scrollbar-width: thin; padding-inline-end: 4px; line-height: 1.62 }
+.copy:empty, .caption:empty { display: none }
+.caption { padding-block: 1px }
+.float .sheet { border: 0; margin: 0; padding: 13px 16px 15px }
+.copy + .caption:not(:empty) { margin-top: 4px }
+.controls { margin-top: 9px; gap: 11px; flex-wrap: wrap; font-variant-numeric: tabular-nums; color: var(--muted); user-select: none }
+.transport { gap: 3px }
+button { border: 0; cursor: pointer; border-radius: 7px; color: var(--muted); background: transparent; font: 500 13px/1.2 system-ui,sans-serif; padding: 6px 8px; height: 30px; display: inline-flex; justify-content: center; align-items: center; flex: none }
+button svg { width: 17px; height: 17px }
+button.icon { padding: 6px; width: 30px }
+button:hover, button[aria-pressed=true] { background: var(--wash); color: var(--brand) }
+button.primary { width: 34px; height: 34px; color: var(--paper); background: var(--brand); border-radius: 50%; margin-inline: 3px }
+button.primary:hover { filter: brightness(1.12) }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px }
+button:disabled { opacity: .38; cursor: default }
+input { cursor: pointer; min-width: 40px; height: 20px; accent-color: var(--brand); flex: 1 1 72px; margin: 0; padding: 0 }
+.clock { font-size: 12px; white-space: nowrap }
+.preview { border: 1px solid var(--line); margin-left: auto }
+@container (max-width: 440px) {
+  .controls { gap: 5px }
+  .clock { display: none }
+  .info { gap: 6px }
+  .copy, .caption { font-size: 14px }
+}
+@container (max-width: 295px) {
+  .controls input { order: -1; flex: 1 0 100% }
+  .info { flex-wrap: wrap }
+}

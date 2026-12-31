@@ -1,0 +1,25 @@
+.context-meter { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 30px; flex: none; padding: 0 6px; border-radius: 8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.context-meter svg { fill: none; stroke: var(--edge); stroke-width: 2.6; }
+.context-meter circle + circle { stroke: var(--accent); }
+.context-meter.high { color: var(--warning); }
+.context-meter.high circle + circle { stroke: currentColor; }
+.usage-panel { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 9px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.usage-panel .ghost { min-height: 30px; padding: 4px 6px; color: var(--accent); font-size: 12px; flex: none; }
+.usage-total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; color: var(--text); }
+.usage-total strong { font-size: 26px; font-weight: 600; color: var(--ink); line-height: 1.25; }
+.usage-track { position: relative; height: 7px; background: var(--hover); border-radius: 4px; }
+.usage-track i { display: block; background: var(--accent); border-radius: inherit; height: 100%; }
+.usage-track b { position: absolute; top: -3px; height: 13px; width: 2px; background: var(--ink); border-radius: 2px; box-shadow: 0 0 0 1px var(--paper); }
+.usage-panel dl { display: grid; gap: 6px; padding: 11px 0; margin: 3px 0; border-block: 1px solid var(--line); }
+.usage-panel dl div { display: flex; justify-content: space-between; gap: 4px; color: var(--text); }
+.usage-panel dd { margin: 0; color: var(--ink); text-align: right; }
+.usage-panel .usage-label { flex-wrap: wrap; gap: 2px 8px; }
+.usage-panel .usage-part { margin-top: -3px; padding-left: 1em; font-size: 12px; }
+.usage-panel .usage-part, .usage-panel .usage-part dd { color: var(--muted); }
+.usage-last { color: var(--text); }
+.usage-last span { display: block; }
+.usage-panel .digest-text { max-height: 22dvh; overflow: auto; white-space: pre-wrap; color: var(--text); line-height: 1.7; margin-bottom: 8px; }
+.usage-panel .disclosure[open] summary { color: var(--accent); }
+.usage-panel .disclosure[open] .lucide-chevron-down { transform: rotate(180deg); }
+.usage-panel .restore-context { margin: 0 0 7px; }
+@media (max-width: 330px) { .context-meter { padding-inline: 3px; } .context-meter span { display: none; } }

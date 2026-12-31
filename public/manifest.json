@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "页舟 · AI 侧边栏助手",
+  "short_name": "页舟",
+  "version": "1.37.8",
+  "description": "在 Edge 侧边栏里与 AI 对话：读取与检索网页、联网搜索、解析文件、连接 MCP 工具，支持 OpenAI 兼容接口。",
+  "minimum_chrome_version": "120",
+  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "permissions": ["sidePanel", "storage", "scripting", "tabs", "activeTab", "contextMenus", "webRequest"],
+  "host_permissions": ["<all_urls>"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; img-src 'self' data: blob:; frame-src 'none'; media-src 'none'; base-uri 'none'"
+  },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [{
+    "matches": ["https://*/*", "http://*/*"],
+    "js": ["inject/early.js"],
+    "run_at": "document_start"
+  }, {
+    "matches": ["https://*/*", "http://*/*"],
+    "js": ["inject/selection.js"],
+    "run_at": "document_idle"
+  }],
+  "action": { "default_title": "打开页舟" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+A" }, "description": "打开 AI 侧边栏" },
+    "summarize-page": { "suggested_key": { "default": "Alt+Shift+S" }, "description": "总结当前页面" }
+  }
+}

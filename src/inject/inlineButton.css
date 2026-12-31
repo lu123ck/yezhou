@@ -1,0 +1,68 @@
+:host {
+  all: initial !important;
+  display: inline-block !important;
+  max-width: min(100%, calc(100vw - 12px)) !important;
+  font: inherit !important;
+  vertical-align: baseline !important;
+  pointer-events: auto !important;
+  -webkit-text-fill-color: currentColor !important;
+  direction: ltr !important;
+  color-scheme: light dark !important;
+}
+* { box-sizing: border-box; }
+.trigger, dialog {
+  --paper: #fff; --ink: #193531; --muted: #5a726f; --brand: #067266; --soft: #e5f5f0; --rule: #dce7e4;
+  color-scheme: light;
+}
+.trigger.dark, dialog.dark {
+  --paper: #1c2929; --ink: #e7f4f1; --muted: #a0b9b3; --brand: #7adeca; --soft: #21463f; --rule: #3b514e;
+  color-scheme: dark;
+}
+button {
+  margin: 0; border: 1px solid transparent; border-radius: 7px;
+  font: inherit; font-weight: 550; color: inherit; background: transparent; cursor: pointer;
+}
+button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.trigger {
+  max-width: 100%; padding: .06em .5em; border-radius: .4em;
+  font-size: .94em; line-height: 1.4; white-space: normal; overflow-wrap: anywhere;
+  color: var(--brand); background: var(--soft); border-color: color-mix(in srgb, var(--brand) 42%, var(--soft));
+}
+.trigger:hover, :host([data-confirmed="true"]) .trigger { border-color: var(--brand); }
+.trigger:active, dialog button[autofocus] { color: var(--paper); background: var(--brand); }
+dialog {
+  width: min(380px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
+  margin: auto; padding: clamp(14px, 5vw, 22px); overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--rule); border-radius: 14px; box-shadow: 0 14px 48px #08292238;
+  background: var(--paper); color: var(--ink); text-align: left; white-space: normal; overflow-wrap: anywhere;
+  font: 14px/1.6 'Segoe UI Variable Text', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+}
+dialog::backdrop { background: rgb(7 29 27 / 42%); }
+h2 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; color: var(--brand); }
+h2::before {
+  content: ''; width: 22px; height: 20px; background: currentColor;
+  clip-path: polygon(0 54%, 50% 67%, 100% 57%, 78% 90%, 32% 100%, 0 54%, 30% 54%, 60% 0, 92% 51%, 54% 59%, 60% 0, 48% 60%, 30% 54%);
+}
+#message { margin: 14px 0 6px; font-size: 17px; font-weight: 550; white-space: pre-wrap; text-align: start; }
+#scope { margin: 0; font-size: 13px; color: var(--muted); }
+.trigger.info::after {
+  content: ''; display: inline-block; width: .83em; height: .83em; vertical-align: -.045em; margin-inline-start: .36em;
+  border: .09em solid; border-radius: 50%; box-sizing: border-box;
+  background: radial-gradient(circle, currentColor .055em, transparent .07em) 50% 23% / .14em .14em no-repeat,
+    linear-gradient(currentColor 0 0) 50% 71% / .1em .26em no-repeat;
+}
+dialog.info { width: min(444px, calc(100vw - 24px)); padding: clamp(16px, 5vw, 24px); }
+dialog.info:modal { display: flex; flex-direction: column; }
+dialog.info h2, dialog.info h3, dialog.info div { flex: none; }
+h3 { margin: 12px 0 8px; font-size: 21px; line-height: 1.35; text-align: start; max-height: 24dvh; overflow: auto; }
+dialog.info #message { margin: 4px 0 0; padding-right: 4px; font: 400 16px/1.75 'Segoe UI Variable Text', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  overflow-y: auto; overscroll-behavior: contain; user-select: text; }
+@media (max-height: 320px) {
+  dialog.info:modal { display: block; }
+  dialog.info div { position: sticky; bottom: -16px; background: var(--paper); }
+}
+dialog.info div { border-top: 1px solid var(--rule); padding-top: 14px; }
+dialog div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+dialog button { min-height: 36px; padding: 5px 20px; border-color: var(--rule); }
+dialog button:hover { background: var(--soft); }
+dialog button[autofocus]:hover { background: color-mix(in srgb, var(--brand) 88%, var(--ink)); }

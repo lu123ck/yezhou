@@ -1,0 +1,43 @@
+{
+  "name": "ai-sidepanel-assistant",
+  "private": true,
+  "version": "1.37.8",
+  "license": "GPL-3.0-only",
+  "description": "Edge 侧边栏 AI 助手（OpenAI 兼容接口 / 联网搜索 / MCP / 网页与文件读取）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ffmpeg/core": "0.12.10",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "@mozilla/readability": "^0.6.0",
+    "dompurify": "^3.5.2",
+    "entities": "7.0.1",
+    "expr-eval-fork": "^3.0.3",
+    "highlight.js": "^11.13.0",
+    "idb": "^8.0.4",
+    "katex": "0.19.1",
+    "lucide-react": "^1.94.0",
+    "marked": "^18.4.2",
+    "mermaid": "13.0.0",
+    "pdfjs-dist": "^5.4.624",
+    "quickjs-emscripten-core": "0.32.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "turndown": "^7.2.5",
+    "turndown-plugin-gfm": "^1.0.2"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/turndown": "^5.0.6",
+    "@vitejs/plugin-react": "^4.7.0",
+    "typescript": "^7.1.2",
+    "vite": "^6.4.6"
+  }
+}

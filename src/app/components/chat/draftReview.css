@@ -1,0 +1,29 @@
+.modal-inner:has(> .draft-list) { max-height: calc(90dvh - 2px); }
+.draft-list { min-height: 46px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.draft-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.draft-list > label, .draft-list > small { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px; }
+.draft-list > label { cursor: pointer; font-weight: 550; }
+.draft-list > label:hover { background: var(--hover); }
+.draft-list > label:has(:checked) { background: var(--tint); color: var(--accent); }
+.draft-list input[type=radio] { flex: none; width: 15px; height: 15px; padding: 0; margin: 0; accent-color: var(--brand); cursor: pointer; }
+.draft-list label small { font-weight: 400; }
+.draft-list > * + * { border-top: 1px solid var(--line); }
+.draft-list li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 10px 4px 12px 0; }
+.draft-list h3 { font-variant-numeric: tabular-nums; }
+.draft-list h3 small { flex: none; color: var(--text); }
+.draft-before, .draft-after { padding: 5px 8px 7px; border-inline-start: 2px solid currentColor; }
+.draft-before { background: var(--warn-bg); color: var(--warning); }
+.draft-after { background: var(--tint); color: var(--accent); }
+.draft-before small, .draft-after small { color: inherit; font-weight: 600; }
+.draft-list pre {
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  font: 13px/1.7 Consolas, 'Microsoft YaHei UI', monospace;
+  color: var(--muted);
+}
+.draft-list pre mark { color: var(--ink); background: transparent; font-weight: 600; }
+.draft-before pre mark { color: var(--warning); }
+.draft-after mark { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--accent); }
+/* 保留末尾换行产生的空行，不往可复制的文稿里添加字符。 */
+.draft-list pre::after { content: ''; display: inline-block; }
