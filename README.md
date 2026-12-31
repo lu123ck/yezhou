@@ -53,7 +53,7 @@
 
 | 下载内容 | 安装准备 |
 | --- | --- |
-| Releases 中的 `yezhou-edge-版本号.zip`（如有提供） | 解压到一个长期保留的文件夹，无需安装 Node.js |
+| Releases 中的 `yezhou-edge-版本号.zip` | 解压到一个长期保留的文件夹，无需安装 Node.js |
 | GitHub 的 **Code → Download ZIP**、**Source code** 或克隆的仓库 | [从源码构建](#从源码构建)，加载生成的 `dist/` |
 
 1. 在桌面版 Edge 地址栏输入 `edge://extensions/`，打开 **开发人员模式**。
