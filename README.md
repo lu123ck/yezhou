@@ -43,17 +43,21 @@
 
 ### 还可以这样问
 
+- 「把这篇文章改成浅色阅读页，正文居中，宽屏时两列，窗口变窄就改成一列。」
+- 「把每节的生词和例句整理成一张可展开的卡片，放在小标题后面。」
 - 「对比当前网页和我用 @ 引用的两篇文章，把相互矛盾的说法和出处列出来。」
 - 「解释第 3 页的公式，把变量含义写在公式旁，并引用原图。」
 - 「逐页统计这份讲义的文字段数，生成 CSV，不修改文档。」
 
 脚本在隔离的 QuickJS 环境中运行，通过页舟提供的接口读取和调整内容。你可以在 **设置 → 工具** 中选择给模型开放哪些工具。
 
+模型可以用 `help()` 查看本次可用的接口，用 `dom.help("css")`、`dom.apply.help()` 或 `pdf.elements.help()` 查具体用法。`dom.css()` 支持普通 CSS 规则和 `@media`。网页排版会逐项核对位置。遇到网页局部刷新，已排好的内容会保留；未排入的译文可在本轮工具卡里下载。
+
 ## 安装到 Edge
 
 | 下载内容 | 安装准备 |
 | --- | --- |
-| Releases 中的 `yezhou-edge-版本号.zip` | 解压到一个长期保留的文件夹，无需安装 Node.js |
+| Releases 中的 `yezhou-edge-版本号.zip`（如有提供） | 解压到一个长期保留的文件夹，无需安装 Node.js |
 | GitHub 的 **Code → Download ZIP**、**Source code** 或克隆的仓库 | [从源码构建](#从源码构建)，加载生成的 `dist/` |
 
 1. 在桌面版 Edge 地址栏输入 `edge://extensions/`，打开 **开发人员模式**。
@@ -141,4 +145,4 @@ Copyright © 2026 页舟项目贡献者（Yezhou contributors）。
 
 第三方组件保留各自的版权和许可。构建时会将项目许可证复制到 `dist/LICENSE`，并将第三方声明汇总到 `dist/THIRD-PARTY-NOTICES.txt`，包括 [FFmpeg 的许可文本](scripts/GPL-2.0.txt)和 [KaTeX 字体许可](src/core/pdf/mathFonts.txt)。
 
-**分发安装包时**，请按 [GPL 第 6 条](LICENSE#L245) 为接收者提供完整的对应源码和必要的构建脚本。安装包内含 `@ffmpeg/core` 的 WebAssembly 二进制，分发时还需提供与它匹配的源码、构建配置和相关组件。依赖锁文件和上游项目首页只用于定位版本与项目。
+**分发安装包时**，请按 [GPL 第 6 条](LICENSE#L245) 为接收者提供完整的对应源码和必要的构建脚本。安装包内含 `@ffmpeg/core` 的 WebAssembly 二进制，分发时还需提供与它匹配的源码、构建配置和相关组件。当前版本沿用 `@ffmpeg/core 0.12.10`，可下载 [FFmpeg 及其依赖的对应源码和构建说明](https://github.com/lu123ck/yezhou/releases/download/v1.37.8/yezhou-ffmpeg-source-0.12.10.zip)。

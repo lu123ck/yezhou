@@ -1,7 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { PdfBook } from './document';
 import { privateText, safeRevision, type PrintedMark, type SheetChange, type SheetProof, type SheetProofs } from './sheetTypes';
-import type { PdfMark } from './types';
+import { PDF_LIMITS, type PdfMark } from './types';
 
 // 原译文、原文网页精排和译稿的生命周期不同。用内容快照识别译稿，不把修改写进自动翻译组。
 type Key=[string,number];
@@ -53,7 +53,7 @@ export async function sheetBasis(items:PdfMark[]) {
 }
 function valid(proof:SheetProof,n:number) {
   if (!proof || typeof proof!=='object' || Object.keys(proof).some(k=>!['page','basis','changes'].includes(k)) ||
-    proof.page!==n || !Number.isSafeInteger(n) || n<1 || !validKey(proof.basis) || !Array.isArray(proof.changes) || proof.changes.length>300) return false;
+    proof.page!==n || !Number.isSafeInteger(n) || n<1 || !validKey(proof.basis) || !Array.isArray(proof.changes) || proof.changes.length>PDF_LIMITS.pageItems) return false;
   const seen=new Set<string>();
   for (const c of proof.changes) {
     if (!c || Object.keys(c).some(k=>!['id','translation','align'].includes(k)) || typeof c.id!=='string' ||

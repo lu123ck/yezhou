@@ -1,6 +1,6 @@
-import { checkedDomActions, plainLabel, selectorOf, updateRules, type DomAction, type DomRule } from './dom';
-import { checkedCommands, itemId, MAX_EFFECTS, type Batch, type DomCommand, type Effect } from './program';
-import { MAX_BLOCKS, MAX_PAGE_TEXT, mergeContent } from './content';
+import { MAX_RULES, mergeStyle, checkedDomActions, plainLabel, selectorOf, updateRules, type DomAction, type DomRule } from './dom';
+import { checkedCommands, itemId, MAX_EFFECTS, MAX_GROUP_NAME, MAX_GROUPS, type Batch, type DomCommand, type Effect } from './program';
+import { blockIdentity, blockSize, MAX_BLOCKS, MAX_PAGE_TEXT, mergeContent } from './content';
 import { MAX_SCENES, sceneFor } from './scene';
 
 export type SaveScope = 'page' | 'temporary' | 'site';
@@ -32,8 +32,8 @@ export function effectOf({ effect, id, when }: SavedItem): Effect {
   return { ...effect, target: id, ...(when && { when: { event: when.event, trigger: 'trigger' } }) };
 }
 export function checkCapacity(groups: number, ordinary: number, blocks: number, text: number) {
-  if (groups > 20 || ordinary > MAX_EFFECTS) throw new Error(`本页最多保留 20 组、${MAX_EFFECTS} 项普通改动。`);
-  if (blocks > MAX_BLOCKS || text > MAX_PAGE_TEXT) throw new Error('本页最多保留 1200 个正文块、200 万字。之前完成的批次仍保留。');
+  if (groups > MAX_GROUPS || ordinary > MAX_EFFECTS) throw new Error(`本页最多保留 ${MAX_GROUPS} 组、${MAX_EFFECTS} 项普通改动。`);
+  if (blocks > MAX_BLOCKS || text > MAX_PAGE_TEXT) throw new Error(`本页最多保留 ${MAX_BLOCKS} 个正文块、200 万字。之前完成的批次仍保留。`);
 }
 function requireValid(test: unknown): asserts test {
   if (!test) throw new Error('本地网页记录格式不兼容。');
@@ -51,7 +51,7 @@ function checkLocator(at: Locator) {
   if (at.range !== undefined) {
     keys(at.range, ['start','end']);
     const { start, end } = at.range;
-    requireValid(Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= 1_000_000 && end - start <= 160);
+    requireValid(Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= 1_000_000 && end - start <= 8192);
   }
 }
 export const persistentRule = (r: DomAction) => r.op !== 'events' && r.op !== 'allowCopy';
@@ -61,8 +61,8 @@ export const siteAction = (r: DomCommand) => r.op === 'style' || r.op === 'theme
 export function checkedLayer(value: unknown, site = false): Layer {
   keys(value, ['version','groups','rules','except']);
   const data = value as Layer;
-  requireValid(data.version === 1 && Array.isArray(data.groups) && data.groups.length <= 20 && Array.isArray(data.rules)
-    && data.rules.length <= 40 && Array.isArray(data.except) && data.except.length <= 40);
+  requireValid(data.version === 1 && Array.isArray(data.groups) && data.groups.length <= MAX_GROUPS && Array.isArray(data.rules)
+    && data.rules.length <= MAX_RULES && Array.isArray(data.except) && data.except.length <= MAX_RULES);
   if (site) requireValid(!data.groups.length && !data.except.length);
   const out = emptyLayer();
   for (const rule of data.rules) {
@@ -77,11 +77,10 @@ export function checkedLayer(value: unknown, site = false): Layer {
   let ordinary = 0, blocks = 0, text = 0, scenes = 0;
   for (const group of data.groups) {
     keys(group, ['name','items']);
-    const name = plainLabel(group.name, 40, '操作组名');
-    requireValid(!names.has(name) && Array.isArray(group.items) && group.items.length && group.items.length <= MAX_BLOCKS);
+    const name = plainLabel(group.name, MAX_GROUP_NAME, '操作组名');
+    requireValid(!names.has(name) && Array.isArray(group.items) && group.items.length && group.items.length <= MAX_BLOCKS + MAX_EFFECTS);
     names.add(name);
     const items: SavedItem[] = [];
-    let kind: 'content' | 'scene' | 'other' | undefined;
     for (const entry of group.items) {
       keys(entry, ['id','at','effect','when']);
       const { id, at, when } = entry;
@@ -98,12 +97,9 @@ export function checkedLayer(value: unknown, site = false): Layer {
       const { target: _target, when: _when, ...effect } = group.items[0];
       requireValid(!at.range || effect.button || (effect.style && !effect.note));
       if (effect.scene) effect.scene = sceneFor(effect.scene, at.tag === 'img');
-      const type = effect.content ? 'content' : effect.scene ? 'scene' : 'other';
-      kind ??= type;
-      requireValid(kind === type);
       if (effect.content) {
-        blocks++; text += effect.content.text!.length;
-        const key = JSON.stringify([at.tag, at.hash, at.id, at.parent, at.prev, at.next, at.repeated, effect.content.text!.trim()]);
+        blocks++; text += blockSize(effect.content);
+        const key = JSON.stringify([at.tag, at.hash, at.id, at.parent, at.prev, at.next, at.repeated, blockIdentity(effect.content)]);
         const owner = owners.get(key);
         if (owner && owner !== name) continue;
         owners.set(key, name);
@@ -143,7 +139,7 @@ export function changeGroups(previous: SavedGroup[], actions: DomCommand[], chan
       const items = a.item ? groups.get(a.name)?.filter(i => i.id !== a.item) : undefined;
       if (items?.length) groups.set(a.name, items); else groups.delete(a.name);
     }
-    if (a.op === 'batch' && !a.items[0].content) groups.delete(a.name);
+    if (a.op === 'batch' && !a.items.some(i => i.content) && !groups.get(a.name)?.some(i => i.effect.content)) groups.delete(a.name);
   }
   for (const [name, entries] of changed) {
     if (!entries.length) continue;
@@ -160,7 +156,7 @@ export function changeGroups(previous: SavedGroup[], actions: DomCommand[], chan
       } else if (patch.content) {
         items.set(entry.id, { ...old, effect: { content: mergeContent(old.effect.content, patch.content) } });
       } else if (patch.style) {
-        items.set(entry.id, { ...old, effect: { style: { ...old.effect.style, ...patch.style } } });
+        items.set(entry.id, { ...old, effect: { style: mergeStyle(old.effect.style, patch.style) } });
       } else if (patch.button) {
         const { label, info, confirm, title } = patch.button;
         const prior = old.effect.button ?? {};

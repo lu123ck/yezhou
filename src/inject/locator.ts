@@ -1,9 +1,9 @@
 import type { Locator } from '@/core/workbench/layer';
-import { exclude } from './domElements';
+import { readingExclude as exclude, closedDetails } from './readingScope';
 import { isBlockSource } from './readingBlock';
 import { anchorFromRange, originalText, type TextAnchor } from './textAnchor';
 
-const skip = `${exclude},head,script,style,noscript,template,datalist,details:not([open]),[hidden],[inert],[aria-hidden=true i]`;
+const skip = `${exclude},head,script,style,noscript,template,datalist,[hidden],[inert],[aria-hidden=true i]`;
 const tagName = /^[a-z][a-z0-9-]{0,39}$/;
 const roots = new Set(['html', 'body', 'main']);
 
@@ -23,7 +23,7 @@ const rootHash = (tag: string) => fingerprint('root:' + tag);
 const wrapper = (el: HTMLElement) => el.hasAttribute('data-yezhou-mark') || isBlockSource(el);
 
 function visibleStyle(el: HTMLElement) {
-  if (el.matches(skip) || el.isContentEditable || (el.shadowRoot && !isBlockSource(el))) return;
+  if (el.matches(skip) || (el.parentElement?.localName === 'details' && closedDetails(el)) || el.isContentEditable || (el.shadowRoot && !isBlockSource(el))) return;
   const css = getComputedStyle(el);
   if (css.visibility === 'hidden' || css.visibility === 'collapse' || css.opacity === '0' || css.contentVisibility === 'hidden'
     || (css.clip && css.clip !== 'auto') || (css.clipPath && css.clipPath !== 'none')
@@ -276,7 +276,7 @@ function resolve(bucket: Bucket, locator: Locator) {
 
 function validRange({ start, end }: NonNullable<Locator['range']>, length: number) {
   return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= length
-    && end <= 1_000_000 && end - start <= 160;
+    && end <= 1_000_000 && end - start <= 8192;
 }
 
 // 限本次同步提交复用。下一批或挂载以后必须重新取快照。
@@ -386,7 +386,7 @@ function staged(initial: TextAnchor, locator: Locator, batch: { revision: number
   return {
     container: target, text: initial.text,
     get start() { return current.start; }, get end() { return current.end; },
-    get paintTarget() { return current.paintTarget; },
+    get buttonIssue() { return current.buttonIssue; }, get paintTarget() { return current.paintTarget; },
     valid: () => ready() && current.valid(),
     mark: () => attach(a => a.mark()), mount: host => attach(a => a.mount(host)),
   };

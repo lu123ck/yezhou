@@ -20,7 +20,7 @@ const integer = (description: string) => ({type:'integer',minimum:1,description}
 const string = (description: string) => ({type:'string',description});
 const box = {type:'array',items:{type:'number',minimum:0,maximum:100},minItems:4,maxItems:4,description:'按原始整页左上角计算的 [左,上,宽,高]，0–100 百分比'};
 const source = string('当前 PDF 可省略。@ 引用为 tab:编号，附件为 file:附件ID，仅支持编号');
-const style = {type:'object',description:'阅读样式为属性值对象，如 color、backgroundColor（#RGB 或 #RRGGBB）、fontSize（10–64px）、fontWeight'};
+const style = {type:'object',description:'正文排印样式，如 color、backgroundColor、fontFamily、fontSize、fontWeight、lineHeight、textAlign。内容块还可设 border、borderLeft、marginBlock、width。不支持定位或遮盖阅读器。'};
 const update = {
   source,group:string('操作组名。相同组名和目标的改动增量更新'),
   layout:{type:'string',enum:['beside','replace'],description:'beside 对照（初始值）或 replace 译文。省略时保持当前模式'},

@@ -12,7 +12,7 @@ function independent<T extends {kind?:unknown;tex?:string},U>(items:T[],ids:(ite
   for (const item of items) {
     const values=ids(item),numbers=values.filter(id=>Number.isSafeInteger(id));
     const title=name+(numbers.length?' '+numbers.slice(0,8).join('、'):'');
-    const after=item.tex ?? kindName(item.kind);
+    const after=typeof item?.tex==='string'?item.tex:kindName(item?.kind);
     if (values.some(id=>counts.get(id)!>1)) {
       decisions.push({title,after,reason:'编号重复，冲突的建议都未采用'});continue;
     }
@@ -32,8 +32,8 @@ export function recoverLayout(reply:string,data:PdfPage,local:FlowBlock[],vision
     const raw=reply.trim();
     const json=/^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(raw)?.[1] ?? raw;
     const {draft,group,inline}=reviewLayout(JSON.parse(json),data,local,vision);
-    const groups=independent(draft.edits,e=>Array.isArray(e.ids)?e.ids:[],group,decisions,'版面行');
-    const formulas=independent(draft.inline ?? [],e=>[e.id],inline,decisions,'行内式');
+    const groups=independent(draft.edits,e=>Array.isArray(e?.ids)?e.ids:[],group,decisions,'版面行');
+    const formulas=independent(draft.inline ?? [],e=>e?.id===undefined?[]:[e.id],inline,decisions,'行内式');
     const patch:PageEdits={page:data.page,edits:groups.kept};
     if (draft.order) patch.order=draft.order;
     if (formulas.kept.length) patch.inline=formulas.kept;

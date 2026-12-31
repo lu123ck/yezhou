@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { plainLabel, styleOf } from '@/core/workbench/dom';
+import { plainLabel, styleOf, type Style } from '@/core/workbench/dom';
 import { checkedContent, MAX_BLOCK_TEXT, mergeContent, type ContentBlock } from '@/core/workbench/content';
 import { itemId } from '@/core/workbench/program';
 import { checkedScene, MAX_SCENES, sceneFor } from '@/core/workbench/scene';
@@ -51,6 +51,22 @@ function boxOf(value: unknown) {
   if (![x,y,w,h].every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0 || x+w > 100 || y+h > 100) throw new Error(error);
   return [x,y,w,h] as number[];
 }
+// 网页 CSS 可定位、分层，阅读器只把排印属性直接交给正文。新增容器可另设边框和宽度。
+const readingKeys = new Set(['fontSize','fontFamily','fontWeight','fontStyle','lineHeight','letterSpacing','wordSpacing',
+  'color','backgroundColor','textAlign','whiteSpace','overflowWrap','maxWidth','marginInline','userSelect',
+  'textDecorationLine','textDecorationColor','borderRadius','paddingBlock','paddingInline']);
+const contentKeys = new Set(['border','borderLeft','marginBlock','width']);
+function readingStyle(style: Style, content = false) {
+  for (const [k,v] of Object.entries(style)) {
+    if (!(readingKeys.has(k) || content && contentKeys.has(k)) || k==='userSelect' && !['text','auto'].includes(v) ||
+        k==='marginInline' && v!=='auto' || k==='marginBlock' && !/^(?:0|\d*\.?\d+(?:px|em|rem|%))$/.test(v)) {
+      throw new Error(`PDF 阅读样式不支持此属性或取值：${k.slice(0,40)}。`);
+    }
+  }
+  // inspect 分段返回正文时，仍须能在同一批带上两处样式。
+  if (JSON.stringify(style).length>2048) throw new Error('每处 PDF 阅读样式最多 2048 个字符。');
+  return style;
+}
 function hasEffect(item: PdfInput) {
   return !!(item.translation || item.note || item.highlight || item.button || item.scene || item.figure || item.style || item.content);
 }
@@ -96,10 +112,13 @@ function checkedInput(raw: PdfInput, pages: number, stored = false): PdfInput {
     if (!item.note && !button) throw new Error('tag 依赖 note 或 button。');
     item.tag = plainLabel(raw.tag, 20, '笔记类别');
   }
-  if (raw.style !== undefined) item.style = styleOf(raw.style);
+  if (raw.style !== undefined) item.style = readingStyle(styleOf(raw.style));
   if (raw.content !== undefined) {
-    // 非 patch 模式强制要求正文。增量写入时，未传的排版沿用原项，首次挂载才默认 after。
+    // 只认文字正文，不走网页 HTML 的解析和命名替换。增量未指定位置时沿用原项。
+    fields(raw.content,['text','placement','style']);
+    if (typeof raw.content.text==='string' && raw.content.text.length>MAX_BLOCK_TEXT) throw new Error(`每段 PDF 正文最多 ${MAX_BLOCK_TEXT} 个字符。`);
     item.content = checkedContent(raw.content) as ContentBlock;
+    if (item.content.style) readingStyle(item.content.style,true);
     if (stored) item.content.placement ??= 'after';
   }
   if (highlight !== undefined) {

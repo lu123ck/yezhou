@@ -28,8 +28,8 @@ export const legacyEdits=new WeakMap<PageEdits,ArticleVersion>();
 export function hasChanges(patch?:PageEdits) {
   return !!(patch?.edits.length || patch?.order || patch?.inline?.length);
 }
-const maxRows=480;
-const maxInline=80;
+const maxRows=1200;
+const maxInline=240;
 export const invalid='本页排版建议未通过核对，已保留原排版。';
 export class LayoutIssue extends Error {
   constructor(readonly reason:string) {super(invalid);}
@@ -57,13 +57,13 @@ interface ProposedGroup { ids?:unknown; kind?:unknown; tex?:string; number?:stri
 interface ProposedInline { id?:unknown; tex:string }
 interface LayoutDraft { page:number; edits:ProposedGroup[]; order?:number[]; inline?:ProposedInline[] }
 function verifyGroup(e:ProposedGroup):asserts e is Group {
-  check(kindName(e.kind),'段落类别无效');unique(e.ids);
+  check(e && kindName(e.kind),'段落类别无效');unique(e.ids);
 }
 
-// 资源、宏定义和非文本字段不属于排版协议。普通语法和字形问题可留到单式核对。
+// 资源、宏定义和嵌套字段不属于排版协议。缺式、误填数值和语法问题可留到单式核对。
 function checkFormula(tex:unknown,individual:boolean,name:string,id:unknown) {
   const reason=texIssue(tex);
-  if (!reason) return;
+  if (!reason || individual && (tex==null || typeof tex==='number')) return;
   if (individual && typeof tex==='string' && !/<\/?[a-z][^<>]*>|:\/\/|\\(?:html\w*|href|url|includegraphics|def|gdef|edef|xdef|let|newcommand|renewcommand|providecommand|rule|style|class|cssId)\b/i.test(tex)) return;
   check(false,`${name} ${idOk(id)?id:''}：${reason}`);
 }
@@ -78,6 +78,7 @@ function verifyLayoutFields(value:unknown,page:number,vision:boolean,individual=
   if (p.order!==undefined) unique(p.order);
   let total=0;
   for (const e of p.edits) {
+    if (individual && e==null) continue;
     fields(e,['ids','kind','tex','number']);
     if (Array.isArray(e.ids)) {total+=e.ids.length;check(total<=maxRows);}
     if (e.number!==undefined) check(e.tex!==undefined && (individual || validNumber(e.number)),'式号格式错误或缺少对应公式');
@@ -89,6 +90,7 @@ function verifyLayoutFields(value:unknown,page:number,vision:boolean,individual=
   if (p.inline!==undefined) {
     check(vision && Array.isArray(p.inline) && p.inline.length<=maxInline,vision?'行内公式列表格式错误或数量超限':'纯文字模式只校对结构，行内公式保留原样');
     for (const e of p.inline) {
+      if (individual && e==null) continue;
       fields(e,['id','tex']);
       checkFormula(e.tex,individual,'行内式',e.id);
     }
@@ -199,7 +201,9 @@ function combine(data:PdfPage,group:Row[],edit:Group|undefined,rows:Row[],atoms:
     return b;
   }
   check(!plates.length && !!text.trim());
-  if (kind==='heading' || kind==='subheading' || kind==='minorheading' || kind==='title') check(text.length<=240 && group.length<=6);
+  if (kind==='heading' || kind==='subheading' || kind==='minorheading' || kind==='title') {
+    check(text.length<=1200 && group.length<=12,'单个标题超过 12 行或 1200 个字符');
+  }
   if (kind==='metadata' || kind==='footnote') check(group.every(r=>isNote(r.parent) || r.box[1]<18 || r.box[1]+r.box[3]>66 || rowText(r).length<65));
   switch (kind) {
     case 'subheading':case 'minorheading': b.kind='heading'; b.role=kind;break;
@@ -297,7 +301,7 @@ export function reviewLayout(value:unknown,data:PdfPage,local:FlowBlock[],vision
     }
     return g;
   },inline(item:ProposedInline) {
-    check(idOk(item.id),'行内式编号无效');
+    check(idOk(item?.id),'行内式编号无效');
     const edit={id:item.id,tex:item.tex};
     const {mathml}=inlineFor(edit);
     if (!mathml) throw new FormulaIssue(transcriptionIssue(edit.tex,true));

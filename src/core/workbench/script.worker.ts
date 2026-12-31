@@ -2,7 +2,7 @@ import variant from '@jitl/quickjs-wasmfile-release-sync';
 import wasm from '@jitl/quickjs-wasmfile-release-sync/wasm?url';
 import { newQuickJSWASMModuleFromVariant, newVariant, Scope } from 'quickjs-emscripten-core';
 import { scriptHelp } from './script';
-import { MB, SCRIPT_COMPUTE, SCRIPT_FILES, SCRIPT_HEAP_MB, SCRIPT_LIMIT, SCRIPT_OUTPUT, type ScriptJob, type ScriptResult } from './protocol';
+import { MB, SCRIPT_COMPUTE, SCRIPT_FILES, SCRIPT_HEAP_MB, SCRIPT_LIMIT, SCRIPT_OUTPUT, SCRIPT_QUERY, type ScriptJob, type ScriptResult } from './protocol';
 
 type Program = ScriptJob & { canQuery: boolean };
 
@@ -10,7 +10,23 @@ type Program = ScriptJob & { canQuery: boolean };
 const prelude = `
 'use strict';
 const {page, quotes, files, tabId, domRules, domGroups, canQuery, pdfPages, currentPage, params, capabilities} = JSON.parse(_context);
-const help = () => capabilities;
+function help(topic) {
+  if (topic == null || topic === '') return capabilities;
+  const parts = String(topic).split('.');
+  const name = parts.pop().replace(/\\(\\)$/,'');
+  const api = capabilities.dom || capabilities.pdf || {};
+  const missing = {available:false,topics:capabilities.topics};
+  if (parts.length && (parts.length !== 1 || !['dom','pdf'].includes(parts[0]) || !capabilities[parts[0]])) return missing;
+  if (capabilities.pdf && ['page','items'].includes(name)) return api.read;
+  if (!parts.length && ['csv','bytes','write','read'].includes(name)) return capabilities.files;
+  if (!capabilities.pdf && ['page','scroll','media','highlight'].includes(name)) return api.snapshot || false;
+  const aliases = capabilities.pdf ? {apply:'write'} : {query:'read',apply:'write',remove:'restore',on:'rules',off:'rules',native:'rules',allowCopy:'rules'};
+  const key = Object.hasOwn(aliases,name) ? aliases[name] : name;
+  if (key==='limits') return {...capabilities.limits,...api.limits};
+  if (Object.hasOwn(api,key)) return api[key];
+  if (!parts.length && Object.hasOwn(capabilities,key)) return capabilities[key];
+  return missing;
+}
 const logs = [], writes = [], actions = [], buffers = [];
 let logChars = 0, clipped = false;
 const pdf = pdfPages && { pages:pdfPages, currentPage, apply(group,items,layout) {
@@ -46,6 +62,10 @@ const dom = domRules && {
   remove(name, item) {
     if (arguments.length > 1 && item == null) return;
     actions.push({ op: 'remove', name, item });
+  },
+  css(text, style) {
+    if (arguments.length===2) actions.push({op:'style', selector:text, style});
+    else actions.push({op:'css',text});
   },
   style(selector, style) { actions.push({ op: 'style', selector, style }); },
   hide(selector) { actions.push({ op: 'hide', selector }); },
@@ -101,7 +121,7 @@ function highlight(group, index) { actions.push({kind:'highlight', group, index}
   async function query(input) {
     if (!canQuery) throw Error('查询需要连接到目标页面并开启「分段阅读」。');
     const request = stringify(input);
-    if (!request || request.length > 1024) throw Error('单次查询参数最多 1024 字符。');
+    if (!request || request.length > ${SCRIPT_QUERY}) throw Error('单次查询参数最多 ${SCRIPT_QUERY} 字符。');
     const reply = await new P(resolve => { pending[last++] = {request, resolve}; });
     const {result, error} = parse(reply);
     if (error) throw Error(error);
@@ -118,6 +138,19 @@ function highlight(group, index) { actions.push({kind:'highlight', group, index}
   if (dom) {
     dom.help = help;
     dom.query = (selector, options = {}) => query({selector, ...options});
+    dom.queryAll = async (selector, options = {}) => {
+      const rows = [];
+      let offset = options.offset ?? 0;
+      const limit = options.limit ?? capabilities.dom?.limits?.refs ?? 16000;
+      if (!Number.isInteger(limit) || limit<1) throw Error('queryAll 的 limit 需要正整数。');
+      do {
+        const page = await dom.query(selector, {...options,offset,limit:Math.min(1000,limit-rows.length)});
+        for (const row of page.items) rows.push(row);
+        offset = page.next;
+      } while (offset != null && rows.length<limit);
+      rows.next = offset;
+      return rows;
+    };
     dom.figure = async (index = -1) => (await query({figure:index})).items[0];
     dom.fields = async (...args) => {
       if (args.length > 1 || (args.length && (!args[0] || typeof args[0] !== 'object' || Array.isArray(args[0])))) throw Error('dom.fields 只接受一个查看选项对象。');
@@ -137,6 +170,14 @@ function highlight(group, index) { actions.push({kind:'highlight', group, index}
       page.next = next;
       return page;
     };
+  }
+  for (const fn of [read,bytes,write,csv]) fn.help = () => capabilities.files;
+  log.help = () => capabilities.result;
+  for (const fn of [scroll,media,highlight]) fn.help = () => capabilities.dom?.snapshot || false;
+  for (const api of [dom,pdf]) if (api) {
+    for (const [name,method] of Object.entries(api)) if (name!=='help' && typeof method==='function') {
+      method.help = () => help(name);
+    }
   }
   return {
     next() { return pending[first]?.request; },

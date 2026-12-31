@@ -1,7 +1,7 @@
 {
   "name": "ai-sidepanel-assistant",
   "private": true,
-  "version": "1.37.8",
+  "version": "1.38.0",
   "license": "GPL-3.0-only",
   "description": "Edge 侧边栏 AI 助手（OpenAI 兼容接口 / 联网搜索 / MCP / 网页与文件读取）",
   "type": "module",

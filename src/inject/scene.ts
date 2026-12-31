@@ -10,39 +10,53 @@ import css from './scene.css?inline';
 const style = new CSSStyleSheet();
 style.replaceSync(css);
 const floating = new Set<HTMLElement>();
-const skip = `${exclude},head,[hidden],[inert],[aria-hidden=true i],details:not([open]),[aria-haspopup]`;
+const skip = `${exclude},[form],head,script,style,noscript,template,datalist,[hidden],[inert],[aria-hidden=true i],details:not([open]),[aria-haspopup]`;
 const usable = (target: HTMLElement) => target.getRootNode() === document && !target.closest(skip) &&
   !target.isContentEditable && document.designMode !== 'on';
+const prose = 'p,h1,h2,h3,h4,h5,h6,pre,blockquote,article,section,aside,div,figure,figcaption,li,dt,dd,table,td,th,ul,ol,dl,header,footer';
+const inner = 'li,dt,dd,td,th';
+const link = 'a,[role~=link i]';
+const action = '[onclick],[onmousedown],[onpointerdown],[aria-expanded],[tabindex]:not([tabindex="-1"])';
+const protectedContent = `${nestedControls},${interactive},${action},[aria-haspopup],details,picture,img,svg,map,[data-yezhou-ignore]:not([data-yezhou-scene])`;
 
-// 图片外层的链接或 picture 元素作为整体定位，控制条挂在外侧。
+// 控制条只挂在链接或 picture 整体之外，不改变原有链接的内容和点击区域。
 function anchorFor(target: HTMLElement) {
-  if (!(target instanceof HTMLImageElement)) return target;
-  return target.closest<HTMLElement>('a') ?? target.closest('picture') ?? target;
+  return target.closest<HTMLElement>(link) ?? target.closest('picture') ?? target;
+}
+function insertionParent(anchor: HTMLElement) {
+  const parent = anchor.matches(inner) ? anchor : anchor.parentElement;
+  if (parent && !parent.shadowRoot && !parent.closest(`${skip},${interactive}`)
+    && !parent.matches('tr,thead,tbody,tfoot,table,ul,ol,dl,picture')) return parent;
+}
+function safeImage(target: HTMLImageElement, anchor: HTMLElement, replace: boolean) {
+  return !target.useMap && !target.isMap && !target.matches('[role~=link i]') && !anchor.parentElement?.closest(interactive)
+    && (anchor === target || (!anchor.querySelector(nestedControls) && anchor.querySelectorAll('img').length === 1))
+    && (!replace || !target.closest(`${interactive},${action}`));
 }
 export function checkScene(target: HTMLElement, data: Scene) {
   const image = target instanceof HTMLImageElement;
   const scene = sceneFor(data, image);
   if (!usable(target)) throw new Error('演示位置限于普通正文或插图。');
   if (scene.placement === 'float') return scene;
-  if (image) {
-    const anchor = anchorFor(target);
-    if (!imageSignature(target) || target.useMap || target.isMap || target.matches('[role~=link i]') || anchor.parentElement?.closest(interactive)
-      || (anchor !== target && (anchor.querySelector(nestedControls) || anchor.querySelectorAll('img').length !== 1))) {
-      throw new Error('原图演示需要一张加载完成的普通插图。');
+  const anchor = anchorFor(target);
+  if (scene.placement === 'before' || scene.placement === 'after') {
+    // 只插入相邻的独立宿主，不搬动目标子树。图注的链接、工具条和表单不会被包入播放器。
+    if (!target.matches(`${prose},main,picture,img,a,span,strong,em,code`) || !insertionParent(anchor)) {
+      throw new Error('演示支持在普通正文或插图前后插入，也可使用浮窗。');
     }
-    if (scene.placement === 'replace' && anchor.matches('a')) throw new Error('原图本身是链接，不支持 replace。');
     return scene;
   }
-  if (target.matches(protectedRoots) || target.closest(interactive) || target.querySelector(nestedControls) || target.shadowRoot ||
-    !target.matches('p,h1,h2,h3,h4,h5,h6,pre,blockquote,article,section,aside,div,figure,figcaption,li,dt,dd,table,td,th,ul,ol,dl,header,footer')) {
-    throw new Error('嵌入式演示位置限于普通段落、图表或局部内容。');
-  }
-  if (scene.placement === 'replace') {
-    if (target.matches('table,ul,ol,dl,article,section,header,footer,h1') || target.querySelector('a,img,svg,[data-yezhou-ignore]:not([data-yezhou-scene])')) {
-      throw new Error('替换目标限于单段普通正文或 img。');
+  if (image) {
+    if (!imageSignature(target) || !safeImage(target,anchor,scene.placement === 'replace')) {
+      throw new Error('叠加或替换需要一张已加载的普通插图。含控件或要保留链接时，可在图前后插入或用浮窗。');
     }
-    checkBlock(target,{text:scene.title,placement:'replace'});
+    return scene;
   }
+  if (!target.matches(prose) || target.matches(`${protectedRoots},table,ul,ol,dl,article,section,header,footer,h1`)
+    || target.closest(`${interactive},${action}`) || target.querySelector(protectedContent) || target.shadowRoot) {
+    throw new Error('只能替换单段普通正文或 img。含控件、链接或原图时，可在前后插入或用浮窗。');
+  }
+  checkBlock(target,{text:scene.title,placement:'replace'});
   return scene;
 }
 
@@ -97,6 +111,12 @@ export function mountScene(target: HTMLElement, data: Scene, close: () => void) 
   const life = new AbortController(), {signal} = life;
   const player = scenePlayer(scene,signal,image);
   const {art,sheet} = player;
+  // 链接上方的图层需完全穿透点击，包括通常可点击的步骤编号。
+  const linked = placement === 'overlay' && anchor.matches(link);
+  if (linked) for (const point of art.querySelectorAll<HTMLButtonElement>('.point')) {
+    point.style.pointerEvents = 'none';
+    point.disabled = true;
+  }
   const panel = node('div',float ? 'panel float' : 'panel');
   panel.setAttribute('role','region'); panel.setAttribute('aria-label',`页舟：${scene.title}`);
   panel.lang = 'zh-CN';
@@ -104,10 +124,13 @@ export function mountScene(target: HTMLElement, data: Scene, close: () => void) 
   let paired: ReturnType<typeof pair> | undefined;
   let container: Element | null;
   function attached() {
-    return !signal.aborted && host.isConnected && host.parentElement === container && target.parentElement === owner && usable(target)
-      && (!image || (imageSignature(target) === source && anchorFor(target) === anchor && (float || anchor.parentElement === container)))
-      && (!paired || (paired.source.parentElement === target && !target.querySelector(`${nestedControls},a,img,svg`)))
-      && (float || (!!container && !container.closest(`${skip},${interactive}`)));
+    if (signal.aborted || !host.isConnected || host.parentElement !== container || target.parentElement !== owner
+      || !usable(target) || (image && imageSignature(target) !== source)) return false;
+    if (float) return container === document.body;
+    if (paired) return paired.source.parentElement === target && !target.closest(`${interactive},${action}`)
+      && !target.querySelector(protectedContent);
+    if (anchorFor(target) !== anchor || insertionParent(anchor) !== container) return false;
+    return !glass || (image && safeImage(target,anchor,placement === 'replace'));
   }
   function dispose() {
     life.abort();
@@ -167,7 +190,7 @@ export function mountScene(target: HTMLElement, data: Scene, close: () => void) 
       }
       anchor.after(host);
     } else if (placement === 'replace') paired = pair(target,host,true);
-    else if (target.matches('li,dt,dd,td,th')) { if (before) target.prepend(host); else target.append(host); }
+    else if (anchor.matches(inner)) { if (before) anchor.prepend(host); else anchor.append(host); }
     else if (before) anchor.before(host); else anchor.after(host);
     container = host.parentElement;
     if (!attached()) throw new Error('原位置已失效。');

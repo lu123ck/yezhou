@@ -63,7 +63,7 @@ export function createPageTheme() {
     for (const el of marked.keys()) if (!next.has(el)) el.removeAttribute(marker);
     marked = next;
     for (const [el, key] of marked) if (el.getAttribute(marker) !== key) el.setAttribute(marker, key);
-    const base = backgroundColor ? `[${marker}~=base]{background-color:${backgroundColor}!important}` : '';
+    const base = backgroundColor ? `[${marker}~=base]{${declarations({ backgroundColor })}}` : '';
     const css = `@layer {${base}${ink ? `[${marker}~=text]{${ink}}` : ''}}`;
     sheet ??= new CSSStyleSheet();
     if (css !== previous) { sheet.replaceSync(css); previous = css; }

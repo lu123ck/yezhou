@@ -8,13 +8,14 @@ import { parseSourceRef } from '@/core/content/sources';
 import { resourceTools } from './resources';
 import { browserTools } from '@/core/tools/browser';
 import { fileTools } from './fileTools';
-import type { Permit, ToolContext, ToolOutput, ToolSpec } from '@/core/tools/types';
+import { ToolError, type Permit, type ToolContext, type ToolOutput, type ToolSpec } from '@/core/tools/types';
 import { deliver, fileName, mediaJob, type Workspace } from './files';
-import { MAX_COMMANDS } from './dom';
+import { MAX_COMMANDS, MAX_NOTE, MAX_RULES, SELECTOR_LIMIT, SELECTOR_GROUP_LIMIT } from './dom';
+import { formatBatch, isObject, type ItemProblem } from './formatBatch';
 import { applyActions, checkedActions, describeAction, queryGroups, snapshot } from './page';
 import { checkTab } from '@/core/browser/tabs';
-import { checkedCommands, checkedQuery, itemQuery, MAX_EFFECTS, readingChanges, type ManagedItem, type PageQuery } from './program';
-import { MAX_BLOCKS } from './content';
+import { checkedQuery, itemQuery, MAX_BUTTONS, MAX_EFFECTS, MAX_GROUPS, MAX_QUERY_ROWS, readingChanges, type ManagedItem, type PageQuery } from './program';
+import { MAX_BLOCKS, MAX_WEB_TEXT } from './content';
 import { scriptRequest, scriptTip, scriptHelp, scriptFields, scriptActions, scriptReceipt } from './script';
 import { uid } from '@/core/util/id';
 import { isRestrictedUrl, safeJsonParse } from '@/core/util/text';
@@ -32,12 +33,25 @@ const publish = { type: 'boolean', description: 'true 生成下载卡，false �
 const string = (description: string) => ({ type: 'string', description });
 const schema = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
 
-const SELECTION_HELP = `const s=await dom.selection() 返回用户提问时的精确选区 {ref,text,context,owner,surface}，例如 return [s.text,s.context] 读取选文和所在行或段落。s.ref 仅支持一项 style 或 button，不含 when；s.owner 为所在段落的 ref，支持段落样式和批注。介绍弹窗例 dom.apply('词条介绍',[{target:s.ref,button:{title:s.text,info:'词义和示例'}}])。确认框仅限用户明确要求，例 button:{confirm:'确认选择「'+s.text+'」吗？'}。标色例 style:{backgroundColor:'#ffe49d',color:'#372800',fontWeight:700}。选区对象挂载后，本轮 dom.selection() 返回同一对象及 kind，dom.update(ref,patch) 支持原位更新。`;
-const CONTENT_HELP = `content 为正文、译文或讲解，note 为批注。查询例 const {items}=await dom.query('article p',{missing:'双语',limit:6,textLimit:2000}); return items.map(p=>p.text)。missing 排除同组已挂载位置，offset 默认 0；truncated 表示截短，textOffset 是字符偏移量。写入例 dom.apply('双语',items.map((p,i)=>({target:p.ref,content:{text:params.译文[i]}})))。每段最多 32000 个纯文本字符，支持换行。content 独立成组，同组按原文位置追加或更新，保留前批内容；同段同文仅添加一次。dom.update 支持局部修改。placement 默认 after，可选 before/append/prepend，beside 宽屏左右窄屏上下，replace 仅显示新文字且可撤销。content.style 除阅读样式还支持 width、marginBlock(0–40px)、border/borderLeft('1px solid #abc')。结果返回实测布局。`;
-const BUTTON_HELP = `普通元素旁的按钮示例：dom.apply('阅读检查',[{target:元素ref,button:{label:'检查',confirm:'确认读完了吗？'}}])。按钮单独一项，每次脚本最多创建或更新 20 个，label 默认选文。button:{title:'标题',info:'正文'} 为介绍弹窗（纯文字，标题可省略，正文最多 2000 字，可换行，只有关闭）；confirm 为确认框（最多 240 字，确认后打勾）。两种互斥，点击仅本地显示。`;
+const SELECTION_HELP = `const s=await dom.selection() 返回用户提问时的精确选区 {ref,text,context,owner,surface}，例如 return [s.text,s.context] 读取选文和所在行或段落。s.ref 支持精确标色或按钮，跨段和链接内选文可标色；s.owner 为所在段落的 ref，支持段落样式和批注。介绍弹窗例 dom.apply('词条介绍',[{target:s.ref,button:{title:s.text,info:'词义和示例'}}])。确认框仅限用户明确要求，例 button:{confirm:'确认选择「'+s.text+'」吗？'}。标色例 style:{backgroundColor:'#ffe49d',color:'#372800',fontWeight:700}。选区对象挂载后，本轮 dom.selection() 返回同一对象及 kind，dom.update(ref,patch) 支持原位更新。`;
+const CONTENT_HELP = `content:{text 或 html,placement?,style?,key?}。text 最多 ${MAX_WEB_TEXT} 字符；html 支持静态富文本、折叠、表格、MathML、行内 CSS 和内嵌位图。placement 为 after(默认)、before、append、prepend、beside、replace。例 dom.apply('双语',items.map((p,i)=>({target:p.ref,content:{text:params.译文[i]}})))。同组按原文位置和可选 key 增量更新，保留前批内容。`;
+const BUTTON_HELP = `button:{label,title?,info} 为介绍弹窗（多行纯文字，最多 16000 字），button:{label,confirm} 为用户要求的确认框（最多 500 字）。每次脚本最多 ${MAX_BUTTONS} 个按钮。`;
 const UPDATE_HELP = `const list=await dom.items() 或 await dom.items('组名') 返回本页有效对象数组。按钮与选文标记含 {ref,kind:'button'或'mark',group,index,text,context,rect,latest?,button?,style?,computed?}。rect 为视口位置，标记的 style 为指定值、computed 为第一段实际样式。latest 仅标记最近一次单项创建或编辑。dom.update(b.ref,{button:{title:'标题',info:'新正文'}}) 原位更新对象 b 的介绍弹窗；button:{label:'新按钮名'} 仅改按钮文字，button:{title:'新标题'} 仅改已有介绍的标题。标记更新例 dom.update(b.ref,{style:{color:'#087970'}})。批量更新例 dom.update([{target:b.ref,button:{info:'新正文'}}])。保留位置、原分组和其他项。ref 仅在当前脚本有效。`;
-const QUERY_HELP = `元素查询可省略 page:true。例 const {items,next}=await dom.query('main p',{limit:100,offset:0,textLimit:512})。可见元素含 ref,tag,id?,classes,role?,ariaLabel?,title?,lang?,level?(标题级别),text,truncated?,cells?(表格行),rect,style(实际颜色、字号、字体、宽高、定位、溢出和布局等),surface:{background,theme,uncertain}(透明背景向上合成，theme 为 light 或 dark，复杂背景时 uncertain 为 true)。网页支持自动校正低于 4.5:1 的文字对比度。next 为下一页 offset 或 null。支持循环查询，limit 1–2400、offset 0–20000、textLimit 0–32000、textOffset 0–64000，单次可能按数据量提前分页。within:某ref 限定子树；closest:'li' 使每项的 owner 为最近匹配祖先的 ref。结果支持 JS 筛选、排序、计算或导出。元素修改例 dom.apply('操作组名',items.filter(x=>x.text.includes('示例')).map(x=>({target:x.ref,style:{color:'#087970'},note:'批注'})))。脚本内同名组合并，空数组自动跳过；每项也支持 hide:true。when:{event:'click',trigger:另一元素ref} 指定触发条件，click 或 dblclick 切换，hover 离开还原，触发和目标可不同，点击由用户完成。ref 仅在当前脚本有效。每页普通改动最多 ${MAX_EFFECTS} 项，正文另计 ${MAX_BLOCKS} 块。除 content 外同名组在不同脚本间替换；dom.groups 列出各组，dom.remove('操作组名') 单独撤销。`;
-const DOM_HELP = `dom.theme({backgroundColor:'#e7f1e4'}) 设置整页阅读主题，自动覆盖嵌套中性底色、保留图像并校正字色。可选 color、fontSize(10–64px)、fontFamily(system-ui/sans-serif/serif/monospace)、fontWeight、fontStyle、lineHeight(1–3)、letterSpacing(0–12px)、wordSpacing(0–16px)。多次调用合并属性，dom.theme(null) 仅撤销主题。html/body/main 或含控件的容器支持局部样式，需保持可见。持续匹配示例 dom.style('article',{fontSize:'20px',lineHeight:1.8,maxWidth:'70ch',marginInline:'auto'})；还支持 fontWeight、fontStyle、letterSpacing(px)、color/backgroundColor/textDecorationColor(十六进制)、textDecorationLine(underline/line-through/none)、paddingInline/paddingBlock(0–24px)、borderRadius(0–32px)、whiteSpace、textAlign、overflowWrap、userSelect。dom.on('p','hover',{backgroundColor:'#def'}) 或 dblclick 切换样式；dom.hide('.sidebar')；dom.note('h2','纯文字')。dom.allowCopy('article') 恢复选中和复制；dom.native('article',['copy','selectstart','contextmenu','copyShortcut','mousedown','dragstart']) 恢复所列事件的默认行为，保留网站监听器。dom.rules 列出选择器规则，dom.off(原选择器) 撤销事件，dom.restore(原选择器) 撤销该选择器，dom.restore() 清除所有组和规则。选择器限标签、类、ID 和层级组合，最多 16 组共 120 字符。合并后最多 ${MAX_COMMANDS} 个操作或组，每页保留 40 条规则、20 组，批注最多 160 字。样式与事件仅作用于普通内容，排除输入框和对话框。写入内容限非敏感信息，事件只接受上述规则，不支持网页回调。改动在脚本结束且通过校验后生效；DOM 改动与播放器控制、滚动和临时高亮互斥。选择器规则返回匹配数量。`;
+const QUERY_HELP = `await dom.query('main p',{limit:100,offset:0,textLimit:512,missing:'双语'}) 返回 {items,next}；await dom.queryAll(selector,options) 自动翻页返回数组。支持 within、closest、textOffset。每项含 ref、tag、text、truncated、cells?、rect、style、surface、support（after/before/beside/replace 和 reason?）。limit 1–${MAX_QUERY_ROWS}。dom.apply('操作组名',[{target:ref,style,note},{target:ref,hide:true}])，when:{event:'click'或'dblclick'或'hover',trigger:ref}。ref 仅本次有效，dom.groups 列出已有组，dom.remove(组名,id?) 撤销。每页普通改动 ${MAX_EFFECTS} 项、正文 ${MAX_BLOCKS} 块。空项跳过，逐项回执 changed、failed、adjusted。recovery 为本轮工作区未排入正文的 JSON 文件名。`;
+const DOM_HELP = `dom.css('article { max-width:70ch }') 支持多条样式和 @media。dom.help('css')、dom.style.help() 查当前接口和例子。dom.theme({backgroundColor:'#e7f1e4'}) 设置整页配色和排印，dom.theme(null) 撤销。dom.style('article',{fontSize:'1.25rem',lineHeight:1.8,maxWidth:'70ch',marginInline:'auto'}) 持续匹配。CSS 接受驼峰和原名，包括布局、渐变、阴影、变量、calc 和 clamp。控件区域保留原布局。dom.on(selector,'hover'或'dblclick',style)，dom.hide(selector)，dom.note(selector,多行批注)，dom.allowCopy(selector)，dom.native(selector,events)，dom.off(selector)，dom.restore(selector?)。选择器支持 :not、:is、:has、:nth-child、[role]、a[href] 等，每层 ${SELECTOR_GROUP_LIMIT} 组共 ${SELECTOR_LIMIT} 字符。单次 ${MAX_COMMANDS} 个操作或组，每页 ${MAX_RULES} 条规则、${MAX_GROUPS} 组，批注 ${MAX_NOTE} 字。`;
+
+function layoutReport(problems: ItemProblem[]) {
+  const failed = problems.filter(p=>!p.adjusted), adjusted = problems.filter(p=>p.adjusted);
+  const first = failed[0] ?? adjusted[0];
+  const at = first && `${first.group ? `「${first.group}」` : ''}第 ${first.index+1} 项${first.tag ? ` <${first.tag}>` : ''}`;
+  const counts = [failed.length && `${failed.length} 项未应用`, adjusted.length && `${adjusted.length} 项已调整`].filter(Boolean).join('，');
+  const summary = first && `${counts}。${at}：${first.reason.slice(0,180)}`;
+  const project = ({index,group,tag,queryIndex,reason}:ItemProblem) => ({index,group,tag,queryIndex,reason});
+  const data = {...(failed.length && {failedCount:failed.length, failed:failed.slice(0,32).map(project)}),
+    ...(adjusted.length && {adjustedCount:adjusted.length,adjusted:adjusted.slice(0,16).map(project)}),
+    ...((failed.length>32 || adjusted.length>16) && {truncated:true})};
+  return {failed,summary,data};
+}
 
 function mediaStatus(output: string) {
   const probe = safeJsonParse<MediaProbe>(output);
@@ -52,14 +66,15 @@ function mediaStatus(output: string) {
   return { detail: [tracks, time].filter(Boolean).join(' · ') };
 }
 
-type BatchEntry = PageOutcome & { response?: ToolOutput };
+type BatchEntry = PageOutcome & { response?: ToolOutput; recoveryFiles?: GeneratedFile[] };
 
 // 保留每个目标的状态，按页缩短长输出，不让一张页面占满消息、截断后续页面的 JSON。
 function batchResult(entries: BatchEntry[]): ToolOutput {
   const files: GeneratedFile[] = [], pages: PageOutcome[] = [];
   const changes = new Set<string>();
   let contrastFixes = 0, domChanges = 0, done = 0, skipped = 0;
-  const results = entries.map(({ response, ...item }) => {
+  const results = entries.map(({ response, recoveryFiles, ...item }) => {
+    if (recoveryFiles) files.push(...recoveryFiles);
     pages.push(item);
     if (item.status === 'skipped') skipped++;
     const ui = response?.ui;
@@ -69,16 +84,16 @@ function batchResult(entries: BatchEntry[]): ToolOutput {
     for (const name of ui.readingChanges?.split('、') || []) changes.add(name);
     domChanges += ui.domChanges || 0;
     contrastFixes += ui.contrastFixes || 0;
-    const { output, actions, downloads, skipped:empty, changed, truncated } = JSON.parse(response.text);
+    const { output, actions, downloads, skipped:empty, changed, truncated, failed, failedCount, recovery, adjusted, adjustedCount } = JSON.parse(response.text);
     item.detail = [ui.warning, ui.detail, actions.length ? actions.join('；') : output].filter(Boolean).join(' ').slice(0, 300);
-    return { tabId: item.tabId, status: item.status, output, actions, skipped:empty, changed, truncated, warning: ui.warning, contrastFixes: ui.contrastFixes, downloads };
+    return { tabId: item.tabId, status: item.status, output, actions, skipped:empty, changed, truncated, failed, failedCount, recovery, adjusted, adjustedCount, warning: ui.warning, contrastFixes: ui.contrastFixes, downloads };
   });
   const summary = { done, skipped, failed: entries.length - skipped - done };
   let text = JSON.stringify({ ...summary, pages: results });
   for (let n = 4096; n > 0 && text.length > LIMITS.toolResultMax; n >>= 1) {
     const clip = (s: string) => s.length <= n ? s : s.slice(0, n) + '…';
     const compact = results.map(r => 'error' in r ? { ...r, error: clip(r.error!) }
-      : { ...r, output: clip(r.output), actions: [clip(r.actions.join('；'))], downloads: n < 128 ? undefined : r.downloads });
+      : { ...r, failed:r.failed?.slice(0,1).map((e:ItemProblem)=>({index:e.index,reason:clip(e.reason)})),adjusted:undefined,warning:r.warning && clip(r.warning), output: clip(r.output), actions: [clip(r.actions.join('；'))], downloads: n < 128 ? undefined : r.downloads });
     text = JSON.stringify({ ...summary, truncated: true, pages: compact });
   }
   const warnings = entries.filter(e => e.response?.ui?.kind === 'workbench' && e.response.ui.warning).length;
@@ -130,7 +145,7 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
   function domHelp() {
     const selection = canSelect() ? SELECTION_HELP : disabled.includes('get_selection') || disabled.includes('read_content')
       ? '操作选文需要启用「读取选中文字」和「分段阅读」。'
-      : '本轮没有新的选区。选文对象仅支持用户亲自选中的 1–80 个普通字符。';
+      : '本轮没有新的选区。';
     if (!primary() && !multi) return noDom;
     const edit = canQuery() && (ctx.domSession?.groups.some(g => g.buttons || g.marks || g.contents || g.scenes) || ctx.targets?.hasItems())
       ? UPDATE_HELP + `内容块查询例 const list=await dom.items('双语',{limit:20,offset:0,textLimit:500})，list.next 为下批 offset 或 null，kind:'content' 有 id、text、truncated、placement、layout、issue?、rect、computed 和原文 context。更新例 dom.update(b.ref,{content:{placement:'beside',style:{fontSize:'18px'}}})，可单改 text；dom.remove(b.group,b.id) 只撤一项。` : '';
@@ -142,7 +157,7 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
   }
   const allowed = (name: BuiltinToolMeta['name']) => commands.some(t => t.name === name);
   function result(output: string, files: WorkFile[], show: boolean, actions: string[] = [],
-    changes?: { domChanges?: number; contrastFixes?: number; readingChanges?: string; warning?: string; detail?: string }, skipped=0, truncated?:boolean): ToolOutput {
+    changes?: { domChanges?: number; contrastFixes?: number; readingChanges?: string; warning?: string; detail?: string }, skipped=0, truncated?:boolean, report?: Record<string,unknown>): ToolOutput {
     ctx.signal.throwIfAborted();
     const downloads = show ? deliver(files) : [];
     work.add(files, true);
@@ -150,7 +165,7 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
     const contrast = changes?.contrastFixes ? `已根据页面底色自动校正 ${changes.contrastFixes} 处字色。` : undefined;
     const detail = skipped ? [changes?.detail, `已跳过 ${skipped} 项空操作${actions.length ? '' : '，网页未修改'}。`].filter(Boolean).join(' ') : changes?.detail;
     return { text: scriptReceipt({ output: output.slice(-SCRIPT_OUTPUT), truncated, actions, contrast, files: work.list(), downloads: downloads.map(f => f.name),
-      ...(skipped && {skipped}), ...(changes?.domChanges!==undefined && {changed:changes.domChanges}) }),
+      ...report, ...(skipped && {skipped}), ...(changes?.domChanges!==undefined && {changed:changes.domChanges}) }),
       ui: { kind: 'workbench', files: downloads, ...changes, ...(detail && {detail}) } };
   }
   const resources = resourceTools(ctx,pages,permit,work,assets);
@@ -218,7 +233,7 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
     get brief() {
       return '隔离 JavaScript 函数体，可 await、return；无 document/window、网络或系统命令。仅本轮文件可用 read(name)、bytes(name)、write(name,data)。' + scriptTip
         + (primary() || multi ? '仅按用户明确要求修改网页，内容限非敏感信息，提交由用户完成。dom.theme({backgroundColor:"#e7f1e4"}) 调整阅读配色。' : '当前无网页连接。')
-        + (canQuery() ? 'const {items}=await dom.query("article p",{limit:5}); dom.apply("双语",items.map((p,i)=>({target:p.ref,content:{text:params.译文[i]}})))。支持 style、button:{title,info}。dom.groups 为分组，await dom.items() 返回已有对象，dom.update(ref,patch) 原位修改。ref 仅在本脚本有效。' : '')
+        + (canQuery() ? 'const {items}=await dom.query("article p",{limit:5}); dom.apply("双语",items.map((p,i)=>({target:p.ref,content:{text:params.译文[i]}})))。支持 content.html、style、button:{title,info}。元素含 support，dom.queryAll 自动翻页，dom.css(样式表)、dom.style.help()、dom.help("css") 查用法。dom.groups 为分组，await dom.items() 返回已有对象，dom.update(ref,patch) 原位修改。ref 仅在本脚本有效。' : '')
         + (canQuery() && scenes() && !simple ? sceneHelp(false) + 'await dom.figure(图号) 对应提问时的图片。await dom.items(组名) 返回已有演示，dom.update(ref,{scene:属性对象}) 局部更新。' : '')
         + (canInspect() ? 'await dom.fields({config:true}) 返回前台配置。' + (canFill() && !formClosed.has(ctx)?'dom.fill([{id,value}]) 需单独核对。':'') : '')
         + (canSelect() ? 'await dom.selection() 返回用户选文。' : '');
@@ -230,7 +245,7 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
           description: '默认只操作提问页。其他网页限用户指定的本轮页面索引或 list_tabs 的数字编号，每批最多 30 页，例如 [17,24]。' } } : {}),
         ...(primary() || multi ? { save: { type: 'string', enum: siteRequested ? ['page','temporary','site'] : ['page','temporary'],
           description: '展示改动默认在本地保存到本页，temporary 为临时预览。' + (siteRequested ? 'site 限用户明确要求整个网站时使用，仅适用于整站通用 theme/style 的保存和撤销。' : '') },
-          page: { type: 'boolean', description: '获取目标页与播放器快照。默认 false。' }, selectors: { type: 'array', items: string('只支持标签、类、ID、组合、层级选择器，例如 table tr 或 .item .price，每组最多 1500 项。') } } : {}) }, []);
+          page: { type: 'boolean', description: '获取目标页与播放器快照。默认 false。' }, selectors: { type: 'array', items: string('CSS 选择器，例如 table tr、.item .price 或 article p:not(:empty)，每组最多 1500 项。') } } : {}) }, []);
     },
     async execute(a) {
       ctx.signal.throwIfAborted();
@@ -275,7 +290,8 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
           results.push({ tabId: id, title, status: 'done', detail: '', response });
         } catch (err) {
           ctx.signal.throwIfAborted();
-          results.push({ tabId: id, title, status: ready ? 'error' : 'skipped', detail: errorMessage(err).slice(0, 220) });
+          const recoveryFiles = err instanceof ToolError && err.ui?.kind === 'workbench' ? err.ui.files : undefined;
+          results.push({ tabId: id, title, status: ready ? 'error' : 'skipped', detail: errorMessage(err).slice(0, 400), recoveryFiles });
         }
       }
       return batchResult(results);
@@ -300,6 +316,7 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
         const refs = new Set<string>();
         const images = new Set<string>();
         const managed = new Map<string, ManagedItem>();
+        const rows = new Map<string,{tag:string;queryIndex:number}>();
         let scope: string | undefined;
         let fields: ToolOutput['ui'];
         const query = async (raw: unknown) => {
@@ -327,7 +344,8 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
             request = { figure: raw.figure };
           } else request = checkedQuery(raw, refs);
           const response = await dom.query(scope ??= uid('script'), request, ctx.signal);
-          for (const item of response.items) {
+          for (const [index,item] of response.items.entries()) {
+            rows.set(item.ref,{tag:item.tag,queryIndex:('offset' in request ? request.offset ?? 0 : 0)+index});
             if (off('list_images')) delete item.image;
             if (item.image) images.add(item.ref);
             refs.add(item.ref);
@@ -354,7 +372,7 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
           if ((scope || selectors.length) && current.tools.disabled.includes('read_content')) throw new Error('分段阅读已关闭，未提交脚本结果。');
           ctx.signal.throwIfAborted();
           if (scope && !dom?.active) throw new Error('网页连接已断开。');
-          const {actions:commands,skipped} = scriptActions(run.actions);
+          const {actions:commands,skipped,indices} = scriptActions(run.actions, managed);
           if (dom && (scope || needsPage || commands.length)) {
             ctx.targets?.assertUnchanged(dom.tab.tabId);
             ctx.scriptPage = dom.tab.tabId;
@@ -373,9 +391,28 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
             return fillForm({ changes: fill.changes }, ctx);
           }
           work.check(run.files, true);
-          if (commands.some(a => a && typeof a === 'object' && Object.hasOwn(a, 'op'))) {
-            if (!dom?.active) throw new Error(noDom);
-            const actions = checkedCommands(commands, refs, managed);
+          const domCommands = commands.filter(c=>isObject(c) && Object.hasOwn(c,'op'));
+          const liveCommands = commands.filter(c=>!isObject(c) || !Object.hasOwn(c,'op'));
+          const plan = formatBatch(domCommands, refs, managed, rows, indices);
+          const actions = plan.actions;
+          if (domCommands.length && !dom?.active) throw new Error(noDom);
+          if (plan.problems.some(p=>!p.adjusted) && actions.some(a=>a.op==='remove' || a.op==='restore')) {
+            throw new Error(`${plan.problems.find(p=>!p.adjusted)!.reason} 已保留原有改动。`);
+          }
+          if (liveCommands.length && (!snap || !dom)) throw new Error('播放器控制、滚动和临时高亮需要页面快照（page:true 或非空 selectors）。');
+          const live = snap ? checkedActions(liveCommands,snap.page) : [];
+          if (live.length) {
+            await permit(ctx, 'action', '允许更改这个网页？', `${dom!.tab.title.slice(0, 100)}（${new URL(dom!.tab.url).hostname}）\n\n${live.map(describeAction).join('；')}`);
+            await checkModelTool(ctx.settings, 'run_script');
+            if (!dom!.active) throw new Error('原网页连接已断开，未执行操作。');
+          }
+          const perform = async () => {
+            if (!live.length || !snap || !dom) return [];
+            const applied = await applyActions(dom.tab, snap, live, ctx.signal);
+            if (live.some(a=>a.kind==='media')) resources.afterAction(dom);
+            return applied;
+          };
+          if (domCommands.length && dom) {
             await checkTab(dom.tab, ctx.signal);
             if (!connected(tab, target, dom)) throw new Error(noDom);
             if (actions.some(action => 'items' in action && action.items.some(i => i.scene))) {
@@ -391,26 +428,42 @@ export function workbenchTools(ctx: ToolContext, pages: boolean, commands: Built
                 throw new Error('网页阅读设置已变化，未挂载演示。');
               }
             }
-            const save = fields || ctx.inspectedFields || temporary ? 'temporary' : a.save;
-            const reply = save ? await dom.change(actions, ctx.signal, scope, save)
+            const save = fields || ctx.inspectedFields || ctx.formAccessed || temporary ? 'temporary' : a.save;
+            const reply = !actions.length ? {results:[],applied:0,issues:[],skipped:0,contrastFixes:undefined,warning:undefined,readingChanges:undefined}
+              : save ? await dom.change(actions, ctx.signal, scope, save)
               : scope ? await dom.change(actions, ctx.signal, scope) : await dom.change(actions, ctx.signal);
-            const domChanges = actions.reduce((n, a) => n + ('items' in a ? a.items.length : 1), 0) - (reply.skipped ?? 0);
-            return result(run.output, run.files, show, reply.results, {
-              domChanges, readingChanges: domChanges ? readingChanges(actions) : undefined,
-              contrastFixes: reply.contrastFixes, warning: reply.warning,
+            for (const problem of reply.issues ?? []) plan.collect(problem);
+            const domChanges = reply.applied ?? actions.reduce((n,a)=>n+('items' in a ? a.items.length : 1),0) - (reply.skipped ?? 0);
+            const {failed,summary,data} = layoutReport(plan.problems);
+            let recovery: string | undefined, recoveryIssue = '';
+            const generated = [...run.files];
+            if (plan.drafts.size && !fields && !ctx.inspectedFields && !ctx.formAccessed && !temporary && save!=='temporary') {
+              const records=Array.from(plan.drafts,([{group,index,tag,queryIndex,reason},text])=>({group,index,tag,queryIndex,reason,text}));
+              const name=`未排入正文-${uid('batch')}.json`;
+              const file = {name,data:new Blob([JSON.stringify(records,null,2)],{type:'application/json'})};
+              if (work.slots()>generated.length && work.remaining() >= generated.reduce((n,f)=>n+f.data.size,file.data.size)) {
+                generated.push(file);recovery=name;ctx.webFiles=true;
+              } else recoveryIssue = '本轮工作区已满，未生成剩余原稿文件。';
+            }
+            if (!domChanges && !reply.skipped && failed.length && !live.length) {
+              if (!recovery) throw new Error([summary,recoveryIssue].filter(Boolean).join(' '));
+              work.add(generated,true);
+              const files=show ? deliver(generated) : [];
+              if (show) for (const f of generated) published.add(f.data);
+              throw new ToolError(`${summary} 本轮工作文件：${recovery}`,undefined,{kind:'workbench',files});
+            }
+            const results = [...reply.results];
+            let actionError = '';
+            try { results.push(...await perform()); }
+            catch(err) { ctx.signal.throwIfAborted();actionError=errorMessage(err).slice(0,240);results.push(actionError); }
+            const warning = [summary,recoveryIssue,reply.warning,actionError].filter(Boolean).join(' ') || undefined;
+            return result(run.output, generated, show, results, {
+              domChanges, readingChanges: reply.applied === undefined && domChanges ? readingChanges(actions) : reply.readingChanges,
+              contrastFixes: reply.contrastFixes, warning,
               ...(reply.skipped && {detail:`已跳过 ${reply.skipped} 段相同内容。`}),
-            },skipped,run.truncated);
+            },skipped,run.truncated,{...data,recovery,warning});
           }
-          let applied: string[] = [];
-          if (commands.length) {
-            if (!snap || !dom) throw new Error('播放器控制、滚动和临时高亮需要页面快照（page:true 或非空 selectors）。');
-            const actions = checkedActions(commands, snap.page);
-            await permit(ctx, 'action', '允许更改这个网页？', `${dom.tab.title.slice(0, 100)}（${new URL(dom.tab.url).hostname}）\n\n${actions.map(describeAction).join('\n')}`);
-            await checkModelTool(ctx.settings, 'run_script');
-            if (!dom.active) throw new Error('原网页连接已断开，未执行操作。');
-            applied = await applyActions(dom.tab, snap, actions, ctx.signal);
-            if (actions.some(a=>a.kind==='media')) resources.afterAction(dom);
-          }
+          const applied = await perform();
           const response = result(run.output, run.files, show, applied, skipped && !applied.length ? {domChanges:0} : undefined, skipped, run.truncated);
           if (fields && !run.files.length && !applied.length && ids === undefined) response.ui = fields;
           return response;

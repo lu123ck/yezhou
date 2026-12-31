@@ -31,8 +31,18 @@ export interface SceneDrawing {
   minTextPx?: number;
   fitted: boolean;
 }
-export const MAX_SCENES = 12;
-export const MAX_SCENE_CHARS = 48000;
+export const MAX_SCENES = 32;
+export const MAX_SCENE_CHARS = 160000;
+export const MAX_SCENE_STEPS = 96;
+export const MAX_SCENE_DURATION = 600;
+export const MAX_SCENE_TEXT = 32000;
+export const MAX_STEP_TEXT = 8000;
+export const MAX_SCENE_TITLE = 240;
+// 增大整条时间轴的预算，不放宽单个 SVG 片段的校验。
+export const MAX_SCENE_SVG = 48000;
+function checkSize(value: object) {
+  if (JSON.stringify(value).length > MAX_SCENE_CHARS) throw new Error(`单个演示序列化后最多 ${MAX_SCENE_CHARS} 字符。`);
+}
 const positions = ['overlay', 'replace', 'before', 'after', 'float'];
 export function isSceneTask(text = '') {
   return /动画|动图|动效|动起来|演示|浮(?:动)?窗|悬浮(?:框|面板|卡片)|动态(?:展示|图|讲解)|(?:嵌入|替换|换成|插入|覆盖|原位|交互).{0,12}(?:图|面板|网页|组件|卡片|内容|可视化)|(?:图|页面|网页).{0,14}(?:替换|换成|嵌入|浮层|可视化)|\b(?:animat(?:e|ed|ion)|widget|overlay|floating panel|slideshow)\b/i.test(text);
@@ -71,9 +81,9 @@ function prose(value: unknown, max: number) {
 // QuickJS 只生成图形和时间轴数据。新建、更新和本地恢复共用同一份校验，不保存程序或事件回调。
 export function checkedScene(raw: unknown, patch = false): Scene {
   const data = fields(raw, ['title','placement','width','height','color','text','svg','steps','loop','duration']);
-  if (JSON.stringify(data).length > MAX_SCENE_CHARS) throw new Error('单个演示序列化后最多 48000 字符。');
+  checkSize(data);
   const scene: Scene = {};
-  if (data.title !== undefined) scene.title = plainLabel(data.title, 80, '演示标题');
+  if (data.title !== undefined) scene.title = plainLabel(data.title, MAX_SCENE_TITLE, '演示标题');
   if (data.placement !== undefined) {
     if (typeof data.placement !== 'string' || !positions.includes(data.placement)) throw new Error('placement 可选 overlay、replace、before、after 或 float。');
     scene.placement = data.placement as Scene['placement'];
@@ -84,7 +94,7 @@ export function checkedScene(raw: unknown, patch = false): Scene {
     const aspect = scene.width / scene.height;
     if (aspect < .05 || aspect > 20) throw new Error('演示画幅宽高比限 0.05–20。');
   }
-  if (data.duration !== undefined) scene.duration = finite(data.duration, .25, 120);
+  if (data.duration !== undefined) scene.duration = finite(data.duration, .25, MAX_SCENE_DURATION);
   if (data.loop !== undefined) {
     if (typeof data.loop !== 'boolean') throw new Error('loop 为布尔值，true 表示循环播放。');
     scene.loop = data.loop;
@@ -94,24 +104,24 @@ export function checkedScene(raw: unknown, patch = false): Scene {
     scene.color = data.color;
   }
   function drawing(value: unknown) {
-    const svg = prose(value, MAX_SCENE_CHARS);
+    const svg = prose(value, MAX_SCENE_SVG);
     parseSceneSvg(svg);
     return svg;
   }
-  if (data.text !== undefined) scene.text = prose(data.text, 6000);
+  if (data.text !== undefined) scene.text = prose(data.text, MAX_SCENE_TEXT);
   if (data.svg !== undefined) scene.svg = drawing(data.svg);
   if (data.steps !== undefined) {
-    if (!Array.isArray(data.steps) || !data.steps.length || data.steps.length > 32) throw new Error('steps 需要 1–32 个演示步骤。');
+    if (!Array.isArray(data.steps) || !data.steps.length || data.steps.length > MAX_SCENE_STEPS) throw new Error(`steps 需要 1–${MAX_SCENE_STEPS} 个演示步骤。`);
     scene.steps = Array.from(data.steps, input => {
       const row = typeof input === 'string' ? {text:input} : fields(input, ['text','svg','keep','focus','at','duration']);
       const step: SceneStep = {};
-      if (row.text !== undefined) step.text = prose(row.text, 1200);
+      if (row.text !== undefined) step.text = prose(row.text, MAX_STEP_TEXT);
       if (row.svg !== undefined) step.svg = drawing(row.svg);
       if (row.keep !== undefined) {
         if (typeof row.keep !== 'boolean') throw new Error('keep 为布尔值，true 表示保留本步图元末帧。');
         step.keep = row.keep;
       }
-      if (row.duration !== undefined) step.duration = finite(row.duration, .25, 120);
+      if (row.duration !== undefined) step.duration = finite(row.duration, .25, MAX_SCENE_DURATION);
       if (row.at !== undefined) {
         if (!Array.isArray(row.at) || row.at.length !== 2) throw new Error('原图步骤编号坐标格式为 at:[x,y]。');
         step.at = Array.from(row.at, v => finite(v, 0, 32000));
@@ -125,7 +135,7 @@ export function checkedScene(raw: unknown, patch = false): Scene {
     });
   }
   if (!Object.keys(scene).length || (!patch && !scene.text && !scene.steps && !scene.svg)) throw new Error('需要演示正文、分步讲解或 SVG 图形。');
-  if (JSON.stringify(scene).length > MAX_SCENE_CHARS) throw new Error('单个演示序列化后最多 48000 字符。');
+  checkSize(scene);
   return scene;
 }
 
@@ -148,7 +158,7 @@ export function sceneFor(scene: Scene, image: boolean): MountedScene {
       throw new Error(`聚焦区域超出画幅 ${width}×${height}。`);
     }
   }
-  if (JSON.stringify(value).length > MAX_SCENE_CHARS) throw new Error('单个演示序列化后最多 48000 字符。');
+  checkSize(value);
   return value;
 }
 

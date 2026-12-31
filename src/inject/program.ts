@@ -1,16 +1,17 @@
-import { groupSummary, type DomCommand, type DomGroup, type Effect } from '@/core/workbench/program';
-import { mergeContent } from '@/core/workbench/content';
+import { MAX_BUTTON_LABEL, groupSummary, type LayoutIssue, type DomCommand, type DomGroup, type Effect } from '@/core/workbench/program';
+import { blockIdentity, blockSize, mergeContent } from '@/core/workbench/content';
 import { checkCapacity, effectOf, type ItemPage, type SavedGroup, type SavedItem } from '@/core/workbench/layer';
 import { createLocator, matchLocators, stillMatches } from './locator';
-import { checkBlock, mountBlock, refreshBlocks, unwrap } from './readingBlock';
-import { needsContrast } from '@/core/workbench/dom';
-import { createNote, cssKey, exclude, interactive, nestedControls, protectedRoots } from './domElements';
+import { fitBlock, mountBlock, refreshBlocks, unwrap } from './readingBlock';
+import { isLayoutStyle, mergeStyle, needsContrast } from '@/core/workbench/dom';
+import { createNote, cssKey, declarations, exclude, interactive, nestedControls, protectedRoots } from './domElements';
 import { elementQuery, pinFigures, type InlineTarget } from './elementQuery';
 import { checkScene, mountScene } from './scene';
 import { MAX_SCENES } from '@/core/workbench/scene';
 import { createInlineButton } from './inlineButton';
 import type { TextAnchor } from './textAnchor';
 import { previewSelection } from './previewSelection';
+import { issueText } from '@/core/workbench/formatBatch';
 
 interface Entry {
   id: string;
@@ -60,8 +61,7 @@ function prepareEntry(effect: Effect, resolve: (ref: string) => HTMLElement, anc
   }
   if (effect.content) {
     if (anchor) throw new Error('选区的正文块目标为所在段落的 owner。');
-    const content = mergeContent(undefined, effect.content);
-    checkBlock(target, content);
+    const content = fitBlock(target, mergeContent(undefined, effect.content));
     return { id, target, effect: { ...effect, content }, active: true };
   }
   if (anchor && !effect.button) {
@@ -70,6 +70,10 @@ function prepareEntry(effect: Effect, resolve: (ref: string) => HTMLElement, anc
   }
   if (effect.button) {
     if (anchor && !anchor.valid()) throw new Error('原选区已失效。');
+    if (anchor?.buttonIssue) throw new Error(anchor.buttonIssue);
+    if (anchor && !effect.button.label && anchor.text.length > MAX_BUTTON_LABEL) {
+      effect = {...effect,button:{...effect.button,label:effect.button.info ? '查看介绍' : '确认'}};
+    }
     if (!anchor && (!target.matches('p,h1,h2,h3,h4,h5,h6,li,td,th,dt,dd,blockquote,pre,figcaption,div,span,strong,em,code,section,article')
       || !ordinary(target))) throw new Error('按钮位置限于交互控件以外的普通正文或选区。');
     return { id, target, effect, anchor, active: true };
@@ -91,6 +95,40 @@ interface PaintHooks {
 function painter(hooks: PaintHooks) {
   const originals = new Map<HTMLElement, Map<string, Original>>();
   const addedStyle = new WeakSet<HTMLElement>();
+  const scratch = document.createElement('span').style;
+  // 变量简写只能在实际元素上计算。用独立样式表保留它，也避免拆坏网页原有的变量简写。
+  const marker = `data-yezhou-style-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`;
+  const marked = new Set<HTMLElement>();
+  let sheet: CSSStyleSheet | undefined;
+  function expand(next: Map<HTMLElement, Map<string,string>>) {
+    const rules: string[] = [];
+    const previous = new Set(marked);
+    marked.clear();
+    for (const [el,values] of next) {
+      scratch.cssText = '';
+      for (const [key,value] of values) scratch.setProperty(key,value,'important');
+      const names = Array.from(scratch);
+      if (names.some(k => !scratch.getPropertyValue(k)) || (el.style.length && Array.from(el.style).some(k => !el.style.getPropertyValue(k) && names.includes(k)))) {
+        const id = String(rules.length);
+        if (el.getAttribute(marker) !== id) el.setAttribute(marker,id);
+        previous.delete(el); marked.add(el);
+        rules.push(`[${marker}="${id}"]{${declarations(Object.fromEntries(values))}}`);
+        values.clear();
+      } else {
+        values.clear();
+        for (const key of names) values.set(key,scratch.getPropertyValue(key));
+      }
+    }
+    for (const el of previous) el.removeAttribute(marker);
+    if (rules.length) {
+      sheet ??= new CSSStyleSheet();
+      sheet.replaceSync(`@layer {${rules.join('')}}`);
+      if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [sheet, ...document.adoptedStyleSheets];
+    } else if (sheet) {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
+      sheet = undefined;
+    }
+  }
   const notes = new Set<Entry>();
   function paint(entries: Entry[]) {
     hooks.before();
@@ -99,15 +137,23 @@ function painter(hooks: PaintHooks) {
     const contrastTargets = new Set<HTMLElement>();
     for (const entry of active) {
       const { effect } = entry;
+      const guard = !!effect.style && Object.keys(effect.style).some(isLayoutStyle)
+        && (entry.target.matches(protectedRoots) || !!entry.target.querySelector(nestedControls));
       for (const target of entry.marks ?? [entry.target]) {
         if (entry.marks && (!usable(target) || target.querySelector(nestedControls))) continue;
         if (needsContrast(effect.style)) contrastTargets.add(target);
         const values = next.get(target) ?? new Map<string, string>();
         if (effect.hide) values.set('display', 'none');
-        for (const [key, value] of Object.entries(effect.style || {})) values.set(cssKey(key), value);
+        for (const [key, value] of Object.entries(effect.style || {})) {
+          if (guard && isLayoutStyle(key)) continue;
+          const name=cssKey(key);
+          values.delete(name); values.set(name,value);
+        }
         next.set(target, values);
       }
     }
+    const show = new Set(active.filter(e => e.effect.note && next.get(e.target)?.get('display') !== 'none'));
+    expand(next);
     for (const [el, saved] of originals) {
       for (const [key, prev] of saved) {
         const ours = el.style.getPropertyValue(key) === prev.applied && el.style.getPropertyPriority(key) === 'important';
@@ -134,7 +180,6 @@ function painter(hooks: PaintHooks) {
         saved.set(key, prev);
       }
     }
-    const show = new Set(active.filter(e => e.effect.note && !next.get(e.target)?.has('display')));
     for (const e of notes) {
       if (show.has(e)) continue;
       if (e.note) unwrap(e.note);
@@ -188,7 +233,7 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
         if (!element || !attached) continue;
         yield { target, element, last: marks?.at(-1), anchor, attached, measure: entry.scene?.measure ?? entry.block?.measure, meta: {
           group, index, id: entry.id, kind: entry.scene ? 'scene' : entry.block ? 'content' : widget ? 'button' : 'mark', latest: entry === latest ? true : undefined,
-          scene: effect.scene, placement: effect.scene?.placement ?? effect.content?.placement,
+          key:effect.content?.key, scene: effect.scene, placement: effect.scene?.placement ?? effect.content?.placement,
           button: widget?.details(), style: marks ? effect.style : effect.content?.style,
         } };
       }
@@ -222,7 +267,7 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
         continue;
       }
       if (effect.content) {
-        const block = entry.block = mountBlock(target, mergeContent(undefined, effect.content));
+        const block = entry.block = mountBlock(target, mergeContent(undefined, effect.content), true);
         entry.attached = block.attached;
         entry.unmount = block.dispose;
         mounted.add(entry);
@@ -233,7 +278,7 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
       if (anchor && !effect.button) {
         const { spans, attached, undo } = anchor.mark();
         entry.marks = spans;
-        entry.attached = () => sameOwner() && attached() && spans.every(el => usable(el) && target.contains(el) && !el.closest(interactive)
+        entry.attached = () => usable(target) && target.parentNode === owner && attached() && spans.every(el => usable(el) && target.contains(el)
           && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
         entry.unmount = undo;
         mounted.add(entry);
@@ -302,7 +347,7 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
     const index = new Map<HTMLElement, Set<string>>();
     for (const [name, group] of next) if (name !== except) {
       for (const e of group.entries) {
-        const text = e.effect.content?.text?.trim();
+        const text = e.effect.content && blockIdentity(e.effect.content);
         if (!text || e.inactive) continue;
         let known = index.get(e.target);
         if (!known) index.set(e.target, known = new Set());
@@ -325,16 +370,16 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
           }
         }
         if (!effect.content) { ordinary++; continue; }
-        const { text, placement } = effect.content;
+        const { placement } = effect.content;
         const exclusive = placement === 'beside' || placement === 'replace';
         if (layouts.has(target) && (exclusive || layouts.get(target))) throw new Error('左右对照或替换需要独占这一段。');
         layouts.set(target, exclusive);
-        blocks++; chars += text!.length;
+        blocks++; chars += blockSize(effect.content);
       }
       for (const item of g.waiting) {
         if (item.effect.scene) scenes++;
         if (!item.effect.content) ordinary++;
-        else { blocks++; chars += item.effect.content.text!.length; }
+        else { blocks++; chars += blockSize(item.effect.content); }
       }
     }
     for (const g of next.values()) for (const e of g.entries) {
@@ -349,7 +394,7 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
     if (paused) groups = next;
     else install(next);
   }
-  function prepare(scope: string | undefined, actions: DomCommand[]) {
+  function prepare(scope: string | undefined, actions: DomCommand[], issues: LayoutIssue[] = [], positions = new Map<object,number>()) {
     const next = new Map(groups);
     // 同一标题可控制几百个元素，仅在本次同步预检中复用身份核对结果。
     const lookup = current(scope);
@@ -367,75 +412,133 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
     const duplicates = new Map<string,number>();
     const locate = createLocator();
     let changed = false, selected = false;
+    const replaced = new Set(actions.filter(a=>a.op==='remove' && !a.item).map(a=>'name' in a ? a.name : ''));
+    const layouts = new Map<HTMLElement,Set<Entry>>();
+    const marked = new Set<HTMLElement>(), covers = new Set<HTMLElement>(), occupied = new Set<HTMLElement>();
+    for (const a of actions) if ('items' in a) for (const i of a.items) {
+      const anchor=lookup?.anchors.get(i.target);
+      if (anchor) marked.add(anchor.container);
+    }
+    const record = (e:Entry) => {
+      if (e.anchor) marked.add(e.target);
+      if (e.effect.scene?.placement==='overlay' || e.effect.scene?.placement==='replace') covers.add(e.target);
+      if (e.anchor || e.effect.button || e.effect.hide || e.effect.content) occupied.add(e.target);
+      if (!e.effect.content) return;
+      if (!layouts.has(e.target)) layouts.set(e.target,new Set());
+      layouts.get(e.target)!.add(e);
+    };
+    if (!actions.some(a=>a.op==='restore' && !a.selector)) for (const [name,g] of next) {
+      if (!replaced.has(name)) for (const e of g.entries) record(e);
+    }
+    const pair = (e:Entry) => ['beside','replace'].includes(e.effect.content?.placement ?? '');
+    function problem(item:Effect, reason:string, adjusted = false) {
+      issues.push({at:positions.get(item) ?? 0,reason,tag:lookup?.refs.get(item.target)?.el.localName,...(adjusted && {adjusted:true})});
+    }
+    function adapt(entry:Entry, item:Effect, old?:Entry) {
+      const {target,effect}=entry;
+      if (effect.scene?.placement==='overlay' || effect.scene?.placement==='replace') {
+        if (occupied.has(target) || (covers.has(target) && !old?.effect.scene)) throw new Error('演示位置已占用。');
+      } else if (covers.has(target) && (entry.anchor || effect.button || effect.content || effect.hide)) throw new Error('此处已有覆盖演示。');
+      const already=layouts.get(target);
+      if (already && (effect.content || entry.anchor) && [...already].some(e=>e!==old && pair(e))) {
+        throw new Error('此位置已使用独占的并排或替换布局。');
+      }
+      if (effect.content) {
+        if (pair(entry) && (marked.has(target) || (already && already.size > (old && already.has(old) ? 1 : 0)))) {
+          effect.content = {...effect.content, placement:'after'};
+        }
+        if (item.content?.placement && item.content.placement !== effect.content.placement) {
+          problem(item, `已使用 ${effect.content.placement}，保留原文和现有控件。`,true);
+        }
+        if (old) already?.delete(old);
+      }
+      if (effect.style && !entry.anchor && (target.matches(protectedRoots) || target.querySelector(nestedControls))) {
+        const keys = Object.keys(effect.style).filter(isLayoutStyle);
+        if (keys.length) {
+          const style = Object.fromEntries(Object.entries(effect.style).filter(([k])=>!isLayoutStyle(k)));
+          if (!Object.keys(style).length) throw new Error('页面根节点或含控件的容器保留原布局。');
+          entry.effect = {...effect,style};
+          item.style = style;
+          problem(item,`已保留控件容器的布局：${keys.slice(0,5).join('、')}。`,true);
+        }
+      }
+      record(entry);
+    }
+    function register(name:string,entry:Entry) {
+      const updates = writes.get(name) ?? [];
+      updates.push(entry); writes.set(name,updates);
+      if (entry.anchor || entry.effect.button || entry.effect.content || entry.effect.scene) touched.push(entry);
+    }
     for (const action of actions) {
       if (action.op === 'update') {
+        const accepted:Effect[]=[];
         for (const item of action.items) {
-          const object = lookup?.objects.get(item.target);
-          const entry = object && groups.get(object.meta.group)?.entries[object.meta.index];
-          if (!object || !entry || !mounted.has(entry) || object.element !== hostOf(entry)
-            || checkedElement(item.target) !== entry.target) throw new Error('原按钮或标记已失效。');
-          const { group, index } = object.meta;
-          let current = entry;
-          if (item.content || item.scene) {
-            const patch = item.scene ? { scene: { ...entry.effect.scene, ...item.scene } } : { content: mergeContent(entry.effect.content, item.content!) };
-            current = prepareEntry({ target: item.target, ...patch }, checkedElement, undefined, entry.id);
-            if (item.content?.text && existingBlocks(next, group).get(entry.target)?.has(item.content.text.trim())) {
-              throw new Error('这段原文下已有相同内容，已保留原有正文。');
-            }
-            current.saved = entry.saved ?? toSaved(current, locate);
-            const g = next.get(group)!;
-            if (g === groups.get(group)) next.set(group, { ...g, entries: g.entries.slice() });
-            next.get(group)!.entries[index] = current;
-            changed = true;
-          } else edits.set(entry, item);
-          patches.set(entry.id, item);
-          const updates = writes.get(group) ?? [];
-          updates.push(current); writes.set(group, updates);
-          touched.push(current);
+          try {
+            const object = lookup?.objects.get(item.target);
+            const entry = object && groups.get(object.meta.group)?.entries[object.meta.index];
+            if (!object || !entry || !mounted.has(entry) || object.element !== hostOf(entry)
+              || checkedElement(item.target) !== entry.target) throw new Error('原按钮或标记已失效。');
+            const { group, index } = object.meta;
+            let current = entry;
+            if (item.content || item.scene) {
+              const patch = item.scene ? { scene: { ...entry.effect.scene, ...item.scene } } : { content: mergeContent(entry.effect.content, item.content!) };
+              current = prepareEntry({ target: item.target, ...patch }, checkedElement, undefined, entry.id);
+              if (item.content?.text && existingBlocks(next, group).get(entry.target)?.has(blockIdentity(current.effect.content!))) {
+                throw new Error('这段原文下已有相同内容，已保留原有正文。');
+              }
+              current.saved = entry.saved ?? toSaved(current, locate);
+              adapt(current,item,entry);
+              const g = next.get(group)!;
+              if (g === groups.get(group)) next.set(group, { ...g, entries: g.entries.slice() });
+              next.get(group)!.entries[index] = current;
+              changed = true;
+            } else edits.set(entry, item);
+            patches.set(entry.id, item.content?.placement ? {...item,content:{...item.content,placement:current.effect.content?.placement}} : item);
+            register(group,current);accepted.push(item);
+          } catch(err) { problem(item,issueText(err)); }
         }
+        action.items=accepted;
         continue;
       }
       if (action.op === 'batch') {
-        const known = action.items[0].content ? existingBlocks(next, action.name) : undefined;
-        const fresh = known ? action.items.filter(item => !known.get(checkedElement(item.target))?.has(item.content!.text!.trim())) : action.items;
-        if (fresh.length < action.items.length) duplicates.set(action.name, action.items.length - fresh.length);
-        if (!fresh.length) continue;
-        const entries = fresh.map(item => {
-          if (item.when && lookup?.anchors.has(item.when.trigger)) throw new Error('选区所在段落的触发元素为 owner。');
-          const anchor = lookup?.anchors.get(item.target);
-          if (anchor && selected) throw new Error('一个选区只允许一次原位改动。');
-          if (anchor) selected = true;
-          const entry = prepareEntry(item, checkedElement, anchor);
-          entry.saved = toSaved(entry, locate);
-          return entry;
-        });
-        const prior = next.get(action.name);
-        const content = !!entries[0].effect.content;
-        const oldEffect = prior && (prior.entries[0] ?? prior.waiting[0]).effect;
-        if (oldEffect && (!!oldEffect.content !== content || !!oldEffect.scene !== !!entries[0].effect.scene)) {
-          throw new Error('同名组中已有其他类型的改动。');
+        const prior=next.get(action.name);
+        const known=action.items.some(i=>i.content) ? existingBlocks(next,action.name) : undefined;
+        const incremental=!!known || !!prior?.entries.some(e=>e.effect.content) || !!prior?.waiting.some(e=>e.effect.content);
+        const entries=incremental && prior ? prior.entries.slice() : [];
+        const index=new Map<HTMLElement,Map<string,number>>();
+        function remember(e:Entry,i:number) {
+          if (!e.effect.content) return;
+          if (!index.has(e.target)) index.set(e.target,new Map());
+          index.get(e.target)!.set(e.effect.content.key ?? '',i);
         }
-        if (content && prior) {
-          const merged = new Map(prior.entries.map(e => [e.target, e]));
-          for (const [index, e] of entries.entries()) {
-            const old = merged.get(e.target);
-            if (old) {
-              e.id = old.id;
-              if (e.saved) e.saved.id = old.id;
-              patches.set(old.id, fresh[index]);
-              const value = mergeContent(old.effect.content, fresh[index].content!);
-              checkBlock(e.target, value);
-              e.effect.content = value;
+        entries.forEach(remember);
+        const accepted:Effect[]=[];
+        for (const item of action.items) {
+          try {
+            if (item.when && lookup?.anchors.has(item.when.trigger)) throw new Error('选区所在段落的触发元素为 owner。');
+            const target=checkedElement(item.target);
+            if (item.content && known?.get(target)?.has(blockIdentity(item.content))) {
+              duplicates.set(action.name,(duplicates.get(action.name) ?? 0)+1);continue;
             }
-            merged.set(e.target, e);
-          }
-          next.set(action.name, { ...prior, entries: [...merged.values()] });
-        } else {
-          next.delete(action.name);
-          next.set(action.name, { entries, waiting: [] });
+            const anchor=lookup?.anchors.get(item.target);
+            if (anchor && selected) throw new Error('同一选区已提交过原位改动。');
+            const i=item.content ? index.get(target)?.get(item.content.key ?? '') : undefined;
+            const old=i===undefined ? undefined : entries[i];
+            const update=old ? {...item,content:mergeContent(old.effect.content,item.content!)} : item;
+            const e=prepareEntry(update,checkedElement,anchor,old?.id);
+            e.saved=toSaved(e,locate);
+            adapt(e,item,old);
+            if (anchor) selected=true;
+            if (i!==undefined) {
+              entries[i]=e;
+              patches.set(e.id, item.content?.placement ? {...item,content:{...item.content,placement:e.effect.content?.placement}} : item);
+            } else { remember(e,entries.length);entries.push(e); }
+            register(action.name,e);accepted.push(item);
+          } catch(err) { problem(item,issueText(err)); }
         }
-        writes.set(action.name, entries);
-        touched.push(...entries.filter(e => e.anchor || e.effect.button || e.effect.content || e.effect.scene));
+        action.items=accepted;
+        if (!accepted.length) continue;
+        next.set(action.name,{entries,waiting:incremental ? prior?.waiting ?? [] : []});
       } else if (action.op === 'remove') {
         const g = next.get(action.name);
         if (!g) throw new Error(`没有名为「${action.name}」的操作组。`);
@@ -456,7 +559,7 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
       const previousStyles = new Map<Entry, Effect['style']>();
       for (const [entry, patch] of edits) if (patch.style) {
         previousStyles.set(entry, entry.effect.style);
-        entry.effect.style = { ...entry.effect.style, ...patch.style };
+        entry.effect.style = mergeStyle(entry.effect.style,patch.style);
       }
       // 先完成可能失败的挂载与样式更新；单纯编辑介绍不重建按钮、不重绑监听器。
       const repaint = changed || !!previousStyles.size;
@@ -496,7 +599,7 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
     for (const group of groups.values()) {
       if (group.waiting.length) return true;
       for (const e of group.entries) {
-        if (e.scene || dirty.has(e.target) || !e.target.isConnected) return true;
+        if (e.scene || (e.block && !e.block.attached()) || dirty.has(e.target) || !e.target.isConnected) return true;
         for (let p: Element | null = e.target; p; p = p.parentElement) if (branches.has(p)) return true;
       }
     }
@@ -513,7 +616,7 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
         if (e.inactive) { entries.push(e); continue; }
         // 选区和按钮绑定原节点，只有可重定位的条目才按保存的位置重新匹配。
         const at = !e.anchor && !e.widget && !e.effect.hide && e.saved?.at;
-        const stale = (e.scene && !e.scene.attached()) || (e.block && !e.block.attached()) || (at && (!usable(e.target) || (dirty?.has(e.target)
+        const stale = (e.scene && !e.scene.attached()) || (e.block && !e.block.attached()) || (at && ((!e.block && !usable(e.target)) || (dirty?.has(e.target)
           && e.target.checkVisibility() && !stillMatches(e.target, at))));
         if (!stale) { entries.push(e); continue; }
         if (e.saved) waiting.push(e.saved);
@@ -533,20 +636,25 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
     let count = 0;
     for (const [name, group] of next) {
       const entries = [...group.entries], waiting: SavedItem[] = [];
-      const occupied = new Set(entries.filter(e => e.effect.content).map(e => e.target));
+      const occupied = new Map<HTMLElement,Set<string>>();
+      function mark(target:HTMLElement,key = '') {
+        if (!occupied.has(target)) occupied.set(target,new Set());
+        occupied.get(target)!.add(key);
+      }
+      for (const e of entries) if (e.effect.content) mark(e.target,e.effect.content.key);
       for (const item of group.waiting) {
         const match = found.get(item.at), trigger = item.when && found.get(item.when.at);
-        if (!match || (item.when && !trigger) || (item.at.range && !match.anchor) || occupied.has(match.target)
+        if (!match || (item.when && !trigger) || (item.at.range && !match.anchor) || (item.effect.content && occupied.get(match.target)?.has(item.effect.content.key ?? ''))
           || (pinned && (match.target.contains(pinned) || pinned.contains(match.target)))) { waiting.push(item); continue; }
         try {
           const entry = prepareEntry(effectOf(item), key => key === 'trigger' ? trigger!.target : match.target, match.anchor, item.id);
           entry.saved = item;
           if (entry.effect.content) {
-            const text = entry.effect.content.text!.trim();
+            const text = blockIdentity(entry.effect.content);
             const known = visibleText.get(entry.target) ?? new Set<string>();
             if (known.has(text)) { waiting.push(item); continue; }
             known.add(text); visibleText.set(entry.target, known);
-            occupied.add(entry.target);
+            mark(entry.target,entry.effect.content.key);
           }
           entries.push(entry);
           count++;
@@ -592,7 +700,7 @@ export function createProgram(live: () => boolean, hooks: PaintHooks) {
           continue;
         }
         try {
-          if (!e.anchor) prepareEntry(effect, ref => ref === effect.target ? target : trigger!, undefined, e.id);
+          if (!e.anchor) e.effect = prepareEntry(effect, ref => ref === effect.target ? target : trigger!, undefined, e.id).effect;
           e.inactive = false;
         } catch { e.inactive = true; }
         entries.push(e);

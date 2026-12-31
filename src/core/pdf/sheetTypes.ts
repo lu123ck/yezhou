@@ -34,8 +34,8 @@ export function privateParts<T>(items:T[],text:(item:T)=>string) {
 const symbols=/\{\{\d+\}\}|\[[\d,;\s–-]+\]|[+-]?\d+(?:[.,]\d+)*(?:[eE][+-]?\d+)?|[≥≤≈≠±×÷=<>%‰]|\b[A-Z]{2,}\b|[α-ωΑ-Ω]|(?<![a-zA-Z])[a-zA-Z]+(?=\d)/u;
 const metric=/°\s*[CF]?|(?<![A-Za-z])(?:[kMGTmμnp]?(?:Hz|Pa|V|W|J|N|A|F|mol|g|s|L|l|m|B|bps)|cm|h|min|K|dB|rpm|eV)(?:[23]|\^[-+]?\d+)?(?![A-Za-z])/u;
 const units=/(?:平方|立方)?(?:千米|公里|厘米|毫米|微米|纳米|米)|千克|公斤|毫克|微克|克|毫升|摄氏度|华氏度|百分点|千瓦|毫秒|分钟|小时|秒|(?<=\d)\s*(?:年|月|天|元|人|次|倍|吨|升|瓦)/u;
-const limits=/不(?:超过|低于|高于|大于|小于|少于|多于)|超过|低于|高于|大于|小于|上限|下限|仅|只有|只限|至少|至多|大约|约为|可能|没有|未|无|不|并非|禁止|不得|否认|[勿非]/u;
-const english=/\b(?:no|not|none|never|neither|nor|without|cannot|only|approximately|at least|at most|less than|more than|greater than|up to|may|might|(?:milli)?seconds?|minutes?|hours?|days?|(?:kilo|milli)?grams?|(?:kilo|centi|milli)?met(?:er|re)s?)\b|n't\b/gi;
+const limits=/不(?:超过|低于|高于|大于|小于|少于|多于)|超过|低于|高于|大于|小于|上限|下限|以上|以下|当前|目前|仅|只有|只限|至少|至多|大约|约为|约(?=\s*\d)|可能|没有|未|无|不|并非|禁止|不得|否认|[勿非]/u;
+const english=/\b(?:no|not|none|never|neither|nor|without|cannot|only|currently|approximately|at least|at most|fewer than|less than|more than|greater than|up to|may|might|(?:milli)?seconds?|minutes?|hours?|days?|(?:kilo|milli)?grams?|(?:kilo|centi|milli)?met(?:er|re)s?)\b|n't\b/gi;
 const factsPattern=new RegExp([symbols,metric,units,limits].map(r=>r.source).join('|'),'gu');
 function facts(s:string) {
   const value=s.normalize('NFKC').replace(/−/g,'-');
@@ -47,7 +47,7 @@ function facts(s:string) {
 export function revisionIssue(previous:string,next:string) {
   if (!next.trim() || /[\r\n]/.test(previous)) return '译文为空或原句跨行';
   if (/[\p{Cc}\p{Bidi_Control}<>{}]/u.test(next.replace(/\{\{\d+\}\}/g,'')) || privateText(next)) return '含链接、路径、特殊控制符或标记';
-  if (next.length>Math.min(32000,previous.length*1.45+8) || next.length<previous.length*.56) return '建议与现译的长度相差过大';
+  if (next.length>32000) return '修改后整段超过 32000 字符';
   if ((previous.match(/\{\{\d+\}\}/g) ?? []).join()!==(next.match(/\{\{\d+\}\}/g) ?? []).join()) return '公式占位的数量、编号或顺序改变了';
   const before=facts(previous),after=facts(next);
   for (const [i,part] of before.entries()) {

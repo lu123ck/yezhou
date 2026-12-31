@@ -155,7 +155,7 @@ function ToolTrace({ record, trail, busy }: { record: ToolCallRecord; trail: UiS
       </div> : !addresses && resultText && <pre>{resultText.slice(0, 2200)}{resultText.length > 2200 ? '…' : ''}</pre>}
       {resultImages?.map((url, i) => <a href={url} download={`页舟-${i+1}.jpg`} key={i} title="下载图片"><img src={url} alt={`截图或图片 ${i+1}`}/></a>)}
     </div>}
-    {status === 'done' && ui?.kind === 'workbench' && <>
+    {ui?.kind === 'workbench' && (status === 'done' || status === 'error' && !!ui.files.length) && <>
       {(ui.readingChanges || !!ui.contrastFixes) && <small className="contrast-note">
         {ui.readingChanges && `已调整${ui.readingChanges}。`}{!!ui.contrastFixes && `已按底色校正 ${ui.contrastFixes} 处字色。`}
       </small>}

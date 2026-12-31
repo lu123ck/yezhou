@@ -1,16 +1,16 @@
 import { LIMITS } from '@/shared/constants';
 import { PDF_LIMITS } from '@/core/pdf/types';
-import { MAX_COMMANDS, plainLabel } from './dom';
-import { MAX_EFFECTS } from './program';
+import { MAX_COMMANDS, MAX_NOTE, MAX_RULES, SELECTOR_GROUP_LIMIT, SELECTOR_LIMIT, plainLabel } from './dom';
+import { MAX_BUTTONS, MAX_EFFECTS, MAX_GROUP_NAME, MAX_GROUPS, MAX_QUERY_CHARS, MAX_QUERY_ROWS, MAX_QUERY_TEXT, MAX_REFS, MAX_SCAN, MAX_TEXT_OFFSET } from './program';
 import { MAX_SCENES } from './scene';
-import { MAX_BLOCKS, MAX_BLOCK_TEXT, MAX_PAGE_TEXT } from './content';
+import { MAX_BLOCKS, MAX_BLOCK_TEXT, MAX_WEB_TEXT, MAX_PAGE_TEXT } from './content';
 import { MB, SCRIPT_CODE, SCRIPT_COMPUTE, SCRIPT_FILES, SCRIPT_HEAP_MB, SCRIPT_LIMIT, SCRIPT_LOCAL_TIMEOUT, SCRIPT_OUTPUT, SCRIPT_TIMEOUT, type ScriptJob } from './protocol';
 
 export const scriptFields={
   params:{type:'object',description:'自定义数据为 JSON 对象，脚本内变量名为 params。'},
   help:{type:'boolean',description:'true 仅返回当前目标的方法、用法和额度；脚本内等效示例：return help()。'},
 };
-export const scriptTip='params 为自定义数据；return help() 返回本次能力，空代码仅返回帮助。';
+export const scriptTip='params 为自定义数据；return help() 查看本次可用接口，help(方法名) 或 方法.help() 查参数和例子，空代码仅返回帮助。';
 export function scriptCode(code:unknown,help:unknown) {
   if (help!==undefined && typeof help!=='boolean') throw new Error('help 为布尔值，true 仅返回当前脚本能力。');
   if (help===true || code==null) return '';
@@ -53,12 +53,13 @@ export function scriptRequest(a:Record<string,unknown>,pdf=false) {
 export function scriptReceipt(receipt:Record<string,unknown> & {output?:string;items?:unknown[];actions?:string[]}) {
   let text=JSON.stringify(receipt);
   if (text.length<=LIMITS.toolResultMax) return text;
-  const compact={...receipt,truncated:true,items:receipt.items?.slice(0,16),actions:receipt.actions?.map(a=>a.slice(0,100))};
+  const compact={...receipt,truncated:true,items:receipt.items?.slice(0,16),actions:receipt.actions?.slice(0,40).map(a=>a.slice(0,100)),
+    ...(Array.isArray(receipt.failed) && {failed:receipt.failed.slice(0,12)}),...(Array.isArray(receipt.adjusted) && {adjusted:receipt.adjusted.slice(0,8)})};
   for (let n=SCRIPT_OUTPUT; n>=1; n>>=1) {
     text=JSON.stringify({...compact,output:receipt.output?.slice(0,n).replace(/[\uD800-\uDBFF]$/,'')});
     if (text.length<=LIMITS.toolResultMax) return text;
   }
-  return JSON.stringify({...compact,actions:compact.actions?.slice(0,4),items:[],output:''});
+  return JSON.stringify({changed:receipt.changed,failedCount:receipt.failedCount,recovery:receipt.recovery,actions:compact.actions?.slice(0,4),items:[],output:'',truncated:true});
 }
 
 // 只列本次实际绑定的接口，不把模型、页面快照、文件内容或文档标识交给帮助查询。
@@ -66,7 +67,9 @@ export function scriptHelp(job:Pick<ScriptJob,'pdfPages'|'currentPage'|'pdfAvail
   const {pdfPages,domRules,access,canQuery}=job;
   return {
     mode:pdfPages?'pdf':domRules?'web':'local',
-    usage:'JavaScript 函数体支持 await、return、console.log 和 params。运行环境与 document、window、网络和系统命令隔离。',
+    usage:`JS 函数体支持 await、return、console.log 和 params。help() 查当前能力；${pdfPages ? 'help("pdf.apply") 或 pdf.elements.help()' : domRules ? 'help("css") 或 dom.style.help()' : 'help("files") 或 write.help()'} 查用法和示例。`,
+    topics:pdfPages ? ['pdf','page','elements','items','apply','item','cards','display','state','example','options','limits','files']
+      : domRules ? ['dom','css','style','theme','note','hide','restore','rules','on','native','allowCopy','off',...(job.page ? ['page','scroll','media','highlight'] : []),...(canQuery ? ['query','queryAll','apply','content','html','items','update','button','scene','range','example',...(access?.selection?['selection']:[]),...(access?.figure?['figure']:[]),...(access?.fields?['fields']:[]),...(access?.fill?['fill']:[])] : []),'limits','files'] : ['files','limits','result'],
     files:'files 为本轮文件清单。read(name) / bytes(name) 读取 inputs 中的文件。write(name,string 或 Uint8Array) 写入新文件，csv(rows) 返回 CSV 字符串。默认生成下载卡，publish:false 仅存入本轮工作区。',
     result:'return 和 log 的内容写入 output，truncated:true 表示结果已截短。',
     limits:{computeMs:SCRIPT_COMPUTE,totalMs:canQuery?SCRIPT_TIMEOUT:SCRIPT_LOCAL_TIMEOUT,heapMB:SCRIPT_HEAP_MB,fileMB:SCRIPT_LIMIT/MB,inputs:8,outputs:SCRIPT_FILES,code:SCRIPT_CODE,output:SCRIPT_OUTPUT},
@@ -74,6 +77,7 @@ export function scriptHelp(job:Pick<ScriptJob,'pdfPages'|'currentPage'|'pdfAvail
     ...(job.pdfAvailable && !pdfPages && {pdfMode:'本次未指定 PDF。run_script 的 pdf 可选 "current"、"tab:编号" 或 "file:附件ID"，help:true 返回对应文档的可用接口。'}),
     ...(!pdfPages && {quotes:'quotes 是本次引用数组，含 text、before?、after? 和 result?。'}),
     ...(pdfPages && {pdf:{pages:pdfPages,currentPage:job.currentPage,read:'await pdf.page(n) → {page,width,height,images,displayMath,blocks:[{id,box,text,math?,sentences:[{id,text,reliable,math?}]}]}；页码从 1 起。await pdf.items(n) → 运行前本页已存改动数组，每项含 group 和 id，不含个人笔记。',
+      state:'await pdf.state() → {pages,currentPage?,layout,theme,total}',
       write:'pdf.apply(组名,数组或单项,可选布局) 或 pdf.apply({group,items,layout,theme})。可循环调用，校验后一起保存；空项跳过。',
       elements:'await pdf.elements(n) → 本页重排元素数组 [{kind,role?,page,box,text,target}]，如 title/heading/body/image/table/formula/caption。...e.target 包含元素定位字段和对应段号，图和公式也支持 box 定位。',
       item:'{page,block 或 sentence 或 box,translation?,note?,tag?,style?,content?,highlight?,button?,scene?,figure?}；可由段号、句号或已有 id 推断页码。box 是整页百分比 [左,上,宽,高]。',
@@ -82,17 +86,32 @@ export function scriptHelp(job:Pick<ScriptJob,'pdfPages'|'currentPage'|'pdfAvail
       example:'const list=await pdf.elements(1);pdf.apply("标题",list.filter(e=>e.kind==="heading").map(e=>({...e.target,style:{color:"#08796f"}})))',
       options:'省略 n 时默认取 page、params.page 或提问时的 pdf.currentPage。await pdf.state() → {pages,currentPage?,layout,theme,total}；layout:beside/replace，theme:paper/sage/dark，默认保持原样。译文中的 {{1}} 等占位符对应公式编号，表格列以制表符分隔。',
       limits:{...PDF_LIMITS,translation:MAX_BLOCK_TEXT,content:MAX_BLOCK_TEXT,tag:20,scenes:MAX_SCENES}}}),
-    ...(domRules && {dom:{rules:'dom.rules, dom.groups; dom.theme(style 或 null), dom.style(selector,style), dom.note(selector,text), dom.hide(selector), dom.on(selector,event,style), dom.native(selector,events), dom.allowCopy(selector), dom.remove(name,id?), dom.off(selector), dom.restore(selector?)。',
-      ...(canQuery && {read:'await dom.query(selector,{limit,offset,textLimit,textOffset,within,closest,missing}) → {items:[{ref,text,truncated?,tag,classes,cells?,style,surface,rect,owner?}],next}；await dom.items(group?,options?) → 既有对象数组。next 为下一页 offset 或 null。',
-        write:'dom.apply(name,[{target:ref,style 或 content:{text,placement?,style?} 或 button:{title?,info} 或 scene 或 note 或 hide:true}])；脚本内同名组合并，空数组跳过。ref 仅在当前脚本有效。dom.update(ref,patch) 原位更新已挂载内容。',
-        range:'query.limit 1–2400，items.limit 1–1200，textLimit 0–32000。选择器限标签、类、ID 及其层级组合。本地只保存校验过的展示结果。',
-        example:'const {items}=await dom.query("article p"); return items.map(p=>p.text)',
-        selection:access?.selection?'await dom.selection() → {ref,text,context,owner}':false,
+    ...(domRules && {dom:{
+      rules:'dom.rules 和 dom.groups 为已有改动。dom.on(selector,"hover"或"dblclick",style)、dom.native(selector,events)、dom.allowCopy(selector)、dom.off(selector)。',
+      theme:'dom.theme({backgroundColor:"#faf8f0",color:"#232826",fontFamily:"serif",lineHeight:1.8}) 设置整页配色和排印。dom.theme(null) 还原。',
+      css:`dom.css("article { max-width: 72ch; } @media (max-width: 600px) { article { padding: 1rem; } }")、dom.css("p", "line-height:1.8") 或 dom.style(selector,style)。style 支持 CSS 声明字符串或对象，用原名、驼峰、变量、渐变、阴影、弹性布局、网格、clamp() 和 calc()。浏览器校验普通规则和 @media，外部资源与脚本隔离。dom.restore(selector) 还原该选择器。`,
+      style:`dom.style("article p:not(:empty)", {fontFamily:"Georgia, serif",fontSize:"clamp(1rem,2vw,1.4rem)",lineHeight:1.7,marginBlock:"1em"}); dom.style(".cards", {display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(16rem,1fr))",gap:"1rem"})`,
+      note:'dom.note("article h2", "章节提示")；批注支持多行纯文字。',
+      hide:'dom.hide(".promo") 隐藏普通内容。',
+      restore:'dom.remove(组名,id?) 撤销一项或一组；dom.restore(selector) 撤销选择器规则；dom.restore() 还原本页。',
+      ...(canQuery && {
+        read:'await dom.query(selector,{limit,offset,textLimit,textOffset,within,closest,missing}) → {items:[{ref,text,truncated?,tag,classes,cells?,style,surface,rect,owner?,support}],next}。support 含 after、before、beside、replace 和 reason?。missing:组名 排除已有译文。next 是下一页 offset 或 null。',
+        queryAll:'await dom.queryAll("article :is(p,h2,li)",{missing:"双语"}) → 元素数组，自动分页。limit 为合计上限，next 为下一页 offset。',
+        write:'dom.apply(name,[{target:ref,style?,note?},{target:ref,content:{text,placement?,style?}},{target:ref,button:{title?,info}},{target:ref,scene},{target:ref,hide:true}])。组内可混合多种项目。同脚本同名组合并。逐项校验，回执 changed、failed、adjusted、recovery?。',
+        content:'正文为 text 或 html。placement 默认 after；支持 before、prepend、append、beside、replace。可选 key 标识同段的多个内容块。同组同位置更新，其余译文保留。例：dom.apply("双语",items.map((p,i)=>({target:p.ref,content:{text:params.texts[i],style:{lineHeight:1.7}}})))',
+        html:`dom.apply("知识卡",{target:p.ref,content:{html:'<details><summary>重点</summary><p style="color:teal">要点</p></details>'}})。支持静态富文本、表格、折叠、行内 CSS、MathML 和内嵌位图。外链、脚本和表单会移除。`,
+        items:'await dom.items(group?,{limit,offset,textLimit}) → 已有对象数组，含 ref、owner、kind、group、id、key、text、computed、layout、issue 等；数组的 next 为下一页偏移。',
+        update:'dom.update(ref,{content:{style:{fontSize:"1.2em"}}})；也可批量 dom.update([{target:ref,button:{info:"新说明"}}])。ref 仅本次脚本有效。',
+        button:'dom.apply("解释",{target:p.ref,button:{label:"查看",title:"提示",info:"多行说明"}})。确认按钮用 confirm 代替 info。',
+        scene:'dom.scene("讲解",ref,{title:"概览",placement:"float",steps:["起点","结果"]})。支持 text、steps、svg；原图支持 overlay。',
+        range:`query.limit 1–${MAX_QUERY_ROWS}，offset 0–${MAX_SCAN}，textLimit 0–${MAX_QUERY_TEXT}，textOffset 0–${MAX_TEXT_OFFSET}。例：article h2:nth-child(2)、li:has(> p)、[role=article]、a[href]。`,
+        example:'const items=await dom.queryAll("article p"); return items.map(p=>[p.text,p.support])',
+        selection:access?.selection?'await dom.selection() → {ref,text,context,owner,surface}，精确标色或按钮使用 ref，整段排版使用 owner。':false,
         figure:access?.figure?'await dom.figure(index) → {ref,rect,image}':false,
         fields:access?.fields?'await dom.fields(options?) → 字段数组':false,
         fill:access?.fill?'dom.fill([{id,value}])，单独提交核对':false}),
-      snapshot:job.page?'page 快照，media(index,patch)、scroll(y)、highlight(group,index)':false,
-      limits:{commands:MAX_COMMANDS,groups:20,rules:40,effects:MAX_EFFECTS,blocks:MAX_BLOCKS,blockText:MAX_BLOCK_TEXT,totalText:MAX_PAGE_TEXT,buttons:20,scenes:MAX_SCENES,refs:2400,queryChars:1500000}}}),
+      snapshot:job.page?'page 快照，media(index,patch)、scroll(y)、highlight(group,index)。例如 scroll(0) 回到页首。':false,
+      limits:{commands:MAX_COMMANDS,groups:MAX_GROUPS,groupName:MAX_GROUP_NAME,rules:MAX_RULES,effects:MAX_EFFECTS,blocks:MAX_BLOCKS,blockText:MAX_WEB_TEXT,totalText:MAX_PAGE_TEXT,note:MAX_NOTE,buttons:MAX_BUTTONS,scenes:MAX_SCENES,refs:MAX_REFS,queryChars:MAX_QUERY_CHARS,selector:SELECTOR_LIMIT,selectorGroups:SELECTOR_GROUP_LIMIT}}}),
   };
 }
 
@@ -101,8 +120,11 @@ const object=(v:unknown):v is Obj=>!!v && typeof v==='object' && !Array.isArray(
 const empty=(v:unknown)=>v==null || typeof v==='string' && !v.trim() || object(v) && !Object.keys(v).length;
 
 // 脚本入口归一化会跳过空项，原有操作组、正文和表单保持原样。
-export function scriptActions(raw:unknown[]) {
+export function scriptActions(raw:unknown[], managed?: ReadonlyMap<string, unknown>) {
   const actions:unknown[]=[],batches=new Map<string,Obj[]>();
+  // 回执按同组原始数组定位，跳过空项后仍保留原下标。索引只在宿主上使用。
+  const indices = new WeakMap<Obj,number>();
+  const offsets = new Map<string | undefined,number>();
   let skipped=0,updates:Obj[]|undefined;
   for (const action of raw) {
     if (!object(action)) {actions.push(action);continue;}
@@ -110,15 +132,20 @@ export function scriptActions(raw:unknown[]) {
     const emptyStyle=(op==='style' || op==='theme' || op==='on') && empty(action.style) &&
       Object.keys(action).every(k=>['op','selector','style'].includes(k) || k==='event' && op==='on');
     const emptyNote=op==='note' && empty(action.text) && Object.keys(action).every(k=>['op','selector','text'].includes(k));
-    if (emptyStyle || emptyNote) {skipped++;continue;}
+    const emptySheet=op==='css' && empty(action.text) && Object.keys(action).every(k=>k==='op' || k==='text');
+    if (emptyStyle || emptyNote || emptySheet) {skipped++;continue;}
     if (op!=='batch' && op!=='update' || Object.keys(action).some(k=>k!=='op' && k!=='items' && !(op==='batch' && k==='name'))) {
       actions.push(action);continue;
     }
     const items:Obj[]=[];
-    for (const input of Array.isArray(action.items)?action.items:[action.items]) {
+    const list=Array.isArray(action.items) ? action.items : [action.items];
+    const key=op==='batch' && typeof action.name==='string' ? action.name.trim().replace(/\s+/g,' ') : undefined;
+    const offset=offsets.get(key) ?? 0;
+    offsets.set(key,offset+list.length);
+    for (const [index,input] of list.entries()) {
       if (input==null) {skipped++;continue;}
-      if (!object(input)) throw new Error('操作参数为对象或数组，例如 dom.apply("标记",[{target:ref,note:"说明"}])。');
-      const item={...input};
+      const item:Obj=object(input) ? {...input} : {invalid:true};
+      indices.set(item,offset+index);
       if (empty(item.style)) delete item.style;
       if (empty(item.note)) delete item.note;
       if (typeof item.content==='string') item.content={text:item.content};
@@ -127,8 +154,10 @@ export function scriptActions(raw:unknown[]) {
         if (object(item.content)) {
           const c={...item.content};
           if (empty(c.style)) delete c.style;
-          if (empty(c.text) && Object.keys(c).every(k=>['text','style','placement'].includes(k))) {
-            if ('text' in c || op!=='update' || !c.style && !c.placement) {skipped++;continue;}
+          if (empty(c.html)) delete c.html;
+          if (empty(c.text) && !('html' in c) && Object.keys(c).every(k=>['text','style','placement','key'].includes(k))) {
+            const patch = op==='update' || typeof item.target==='string' && managed?.has(item.target);
+            if ('text' in c || !patch || !c.style && !c.placement) {skipped++;continue;}
           }
           item.content=c;
         }
@@ -138,7 +167,7 @@ export function scriptActions(raw:unknown[]) {
     }
     if (!items.length) {if (Array.isArray(action.items) && !action.items.length) skipped++;continue;}
     if (op==='batch') {
-      const name=plainLabel(action.name,40,'操作组名'),prior=batches.get(name);
+      const name=plainLabel(action.name,MAX_GROUP_NAME,'操作组名'),prior=batches.get(name);
       if (prior) {for (const item of items) prior.push(item);continue;}
       batches.set(name,items);
     } else {
@@ -147,5 +176,5 @@ export function scriptActions(raw:unknown[]) {
     }
     actions.push({...action,items});
   }
-  return {actions,skipped};
+  return {actions,skipped,indices};
 }

@@ -1,5 +1,5 @@
 import type { TabRef } from '@/shared/types';
-import { MAX_COMMANDS } from './dom';
+import { MAX_COMMANDS, selectorOf } from './dom';
 import { checkTab } from '@/core/browser/tabs';
 import { fileAccess, pageAccess, pageTitle } from '@/core/browser/pageAccess';
 import { attachmentPath } from '@/core/browser/publicUrl';
@@ -15,11 +15,10 @@ export interface Snapshot {
   mediaUrls: string[];
 }
 
+export const MAX_QUERY_GROUPS = 32;
 export function queryGroups(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length > 8 || !value.every(v => typeof v === 'string' && v.trim() && v.length <= 120 && /^[\p{L}\p{N}_*#.\- ,>+~]+$/u.test(v))) {
-    throw new Error('selectors 最多 8 项，每项 1–120 字符，限标签、类、ID 及其层级组合。输入框与聊天编辑器查询接口：dom.fields()、inspect_form。');
-  }
-  return value;
+  if (!Array.isArray(value) || value.length > MAX_QUERY_GROUPS) throw new Error(`selectors 应为选择器数组，最多 ${MAX_QUERY_GROUPS} 项。`);
+  return Array.from(value, selectorOf);
 }
 
 // 只注入固定的投影函数，模型代码在 QuickJS 内运行。

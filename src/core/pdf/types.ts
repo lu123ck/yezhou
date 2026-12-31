@@ -2,7 +2,7 @@ import type { ContentBlock } from '@/core/workbench/content';
 import type { Style } from '@/core/workbench/dom';
 import type { MountedScene, Scene } from '@/core/workbench/scene';
 
-export const PDF_LIMITS = { maxItems:12000, maxText:6_000_000, pageItems:300, pageText:400_000, note:12000 };
+export const PDF_LIMITS = { maxItems:12000, maxText:6_000_000, pageItems:1200, pageText:400_000, note:12000 };
 export type PdfLayout = 'beside' | 'paragraph' | 'replace';
 export type PdfTheme = 'paper' | 'sage' | 'dark';
 export interface PdfMark {
@@ -25,7 +25,7 @@ export interface PdfMark {
   tag?: string;
   /** 重排阅读视图的展示效果，不改原件或原版式译文。 */
   style?: Style;
-  content?: ContentBlock;
+  content?: Pick<ContentBlock,'text'|'placement'|'style'>;
   highlight?: string;
   button?: { label: string; info: string };
   scene?: MountedScene;

@@ -1,13 +1,14 @@
-import { describeDom, needsContrast, type DomAction, type DomRule, type NativeEvent } from '@/core/workbench/dom';
+import { describeDom, isLayoutStyle, needsContrast, type DomAction, type DomRule, type NativeEvent } from '@/core/workbench/dom';
 import { siteAction, type SaveScope } from '@/core/workbench/layer';
 import { pageMemory } from './pageMemory';
-import { checkedCommands, groupLabel, groupSummary } from '@/core/workbench/program';
+import { checkedCommands, groupLabel, groupSummary, MAX_EFFECTS, readingChanges, type LayoutIssue, type DomCommand } from '@/core/workbench/program';
 import { createNote, declarations, exclude, interactive, nestedControls, outside, protectedRoots } from './domElements';
 import { createProgram } from './program';
 import { createContrastGuard } from './contrast';
 import { claimDisplay } from './displayLifecycle';
 import { runtimeLive, watchReading } from './pageAddress';
 import { unwrap } from './readingBlock';
+import { issueText } from '@/core/workbench/formatBatch';
 
 const readingEvents: NativeEvent[] = ['copy', 'copyShortcut', 'selectstart', 'contextmenu', 'mousedown'];
 function elementOf(node: Node | null) {
@@ -142,7 +143,14 @@ function documentEffects(href: string, scriptId: string, invalidate: () => void)
     for (const rule of next) {
       const guard = rule.op === 'hide' || rule.op === 'on' ? `:not(${protectedRoots}):not(:has(${nestedControls}))` : '';
       const scope = `:is(${rule.selector})${outside}${guard}`;
-      if (rule.op === 'style') css.push(`${scope}{${declarations(rule.style)}}`);
+      if (rule.op === 'style') {
+        const append = (ruleText:string) => css.push(rule.media ? `@media ${rule.media}{${ruleText}}` : ruleText);
+        const entries = Object.entries(rule.style);
+        const basic = Object.fromEntries(entries.filter(([k])=>!isLayoutStyle(k)));
+        const layout = Object.fromEntries(entries.filter(([k])=>isLayoutStyle(k)));
+        if (Object.keys(basic).length) append(`${scope}{${declarations(basic)}}`);
+        if (Object.keys(layout).length) append(`${scope}:not(${protectedRoots}):not(:has(${nestedControls})){${declarations(layout)}}`);
+      }
       if (rule.op === 'hide') css.push(`${scope}{display:none!important}`);
       if (rule.op === 'on' && rule.event === 'hover') hover.push(`${scope}:hover{${declarations(rule.style)}}`);
       if (rule.op === 'on' && rule.event === 'dblclick') {
@@ -231,9 +239,9 @@ function documentEffects(href: string, scriptId: string, invalidate: () => void)
   function noteTargets(selector: string) {
     const targets: HTMLElement[] = [];
     for (const el of document.querySelectorAll(selector)) {
-      if (!(el instanceof HTMLElement) || !el.matches('p,h1,h2,h3,h4,h5,h6,pre,blockquote,figure') || el.closest(exclude) || !el.getClientRects().length) continue;
+      if (!(el instanceof HTMLElement) || !el.matches('p,h1,h2,h3,h4,h5,h6,pre,blockquote,figure,figcaption,li,dt,dd,div,section,article,aside,header,footer,code,span,strong,em') || el.closest(`${exclude},${interactive}`) || el.matches(protectedRoots) || !el.getClientRects().length) continue;
       targets.push(el);
-      if (targets.length === 20) break;
+      if (targets.length === MAX_EFFECTS) break;
     }
     return targets;
   }
@@ -292,7 +300,7 @@ function documentEffects(href: string, scriptId: string, invalidate: () => void)
       schedule();
     });
     observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true,
-      attributeFilter: ['class','style','hidden','id','open','contenteditable','data-theme','data-color-mode','aria-hidden','inert','role','src','srcset','sizes','alt'] });
+      attributeFilter: ['class','style','hidden','id','open','contenteditable','data-theme','data-color-mode','aria-hidden','inert','role','src','srcset','sizes','alt','slot','draggable','aria-haspopup','rowspan','colspan'] });
   }
   // 用 load 和 error 捕获属性未变时的懒加载和 picture 响应式选源。
   const imageChanged = (event: Event) => {
@@ -361,43 +369,74 @@ function documentEffects(href: string, scriptId: string, invalidate: () => void)
         return;
       }
       if (message.type !== 'change') throw new Error('无效的页面操作。');
-      const actions = checkedCommands(message.actions, program.refs(message.scope), program.managed(message.scope));
+      const requested = checkedCommands(message.actions, program.refs(message.scope), program.managed(message.scope));
       reconcile();
       const save = message.save ?? 'page';
-      if (save !== 'page' && save !== 'temporary' && (save !== 'site' || !actions.every(siteAction))) {
+      if (save !== 'page' && save !== 'temporary' && (save !== 'site' || !requested.every(siteAction))) {
         throw new Error('整站仅允许通用主题和样式。');
       }
-      if (paused && !actions.every(a => ['remove','restore','off','untheme'].includes(a.op))) {
+      if (paused && !requested.every(a => ['remove','restore','off','untheme'].includes(a.op))) {
         throw new Error('当前显示原网页，改动已暂停。');
       }
-      const results = actions.map(action => {
-        if (action.op === 'batch') {
-          return `「${action.name}」已应用 ${action.items.length} 项 · ${groupLabel(groupSummary(action))}`;
+      const issues: LayoutIssue[] = [], positions = new Map<object,number>();
+      const resultsByRule = new Map<DomCommand,string>();
+      let cursor = 0;
+      const liveActions = requested.filter(action => {
+        if ('items' in action) {
+          for (const item of action.items) positions.set(item,cursor++);
+          return true;
         }
+        const at = cursor++;
+        if (action.op === 'remove') return true;
+        if (action.op === 'restore' || action.op === 'off' || action.op === 'theme' || action.op === 'untheme') {
+          resultsByRule.set(action,describeDom(action));return true;
+        }
+        const selector = action.selector;
+        try {
+          let count = 0, protectedCount = 0;
+          const keys = action.op === 'style' ? Object.keys(action.style) : [];
+          const layout = keys.some(isLayoutStyle), onlyLayout = layout && keys.every(isLayoutStyle);
+          if (action.op === 'note') count = noteTargets(selector).length;
+          else {
+            const probe = action.op === 'style' ? selector.replace(/:hover\b/gi, ':is(*)') : selector;
+            for (const el of document.querySelectorAll(probe)) {
+              if (!(el instanceof HTMLElement) || el.closest(exclude)) continue;
+              if ((layout || action.op === 'hide' || action.op === 'on') && (el.matches(protectedRoots) || el.querySelector(nestedControls))) {
+                if (layout) protectedCount++;
+                if (!layout || onlyLayout) continue;
+              }
+              count++;
+            }
+          }
+          if (!count && !protectedCount && save === 'site' && action.op === 'style') {
+            resultsByRule.set(action, `${describeDom(action).slice(0,320)} · 当前页无匹配，已保留为站点规则。`);
+            return true;
+          }
+          if (!count) throw new Error(protectedCount ? '页面根节点或含控件的容器保留原布局。' : `没有匹配的可操作元素：${selector}。`);
+          if (protectedCount) issues.push({at,reason:`${protectedCount} 处根节点或控件容器保留原布局。`,adjusted:true});
+          resultsByRule.set(action,`${describeDom(action).slice(0,320)} · 匹配 ${count} 个元素`);
+          return true;
+        } catch(err) {
+          issues.push({at,reason:issueText(err)});return false;
+        }
+      });
+      const commit = program.prepare(message.scope, save === 'site' ? [] : liveActions, issues, positions);
+      const actions=liveActions.filter(action=>!('items' in action) || action.items.length);
+      if (issues.some(i=>!i.adjusted) && actions.some(a=>a.op==='restore' || a.op==='remove')) {
+        throw new Error(`${issues.find(i=>!i.adjusted)!.reason} 已保留原有改动。`);
+      }
+      const results = actions.map(action => {
+        if (action.op === 'batch') return `「${action.name}」已应用 ${action.items.length} 项 · ${groupLabel(groupSummary(action))}`;
         if (action.op === 'update') {
           const infos = action.items.filter(item => item.button?.info || item.button?.title).length;
           return `已原位更新 ${action.items.length} 项${infos ? `（介绍弹窗 ${infos}）` : ''}，保留原分组和位置。`;
         }
         if (action.op === 'remove') return `已撤销「${action.name}」${action.item ? '中的一项' : ''}`;
-        if (action.op === 'restore' || action.op === 'off' || action.op === 'theme' || action.op === 'untheme') return describeDom(action);
-        const selector = action.selector;
-        let count = 0;
-        if (action.op === 'note') count = noteTargets(selector).length;
-        else {
-          for (const el of document.querySelectorAll(selector)) {
-            if (!(el instanceof HTMLElement) || el.closest(exclude)) continue;
-            if ((action.op === 'hide' || action.op === 'on') && (el.matches(protectedRoots) || el.querySelector(nestedControls))) continue;
-            count++;
-          }
-        }
-        if (!count) throw new Error(`没有匹配的可操作元素：${selector}。`);
-        return `${describeDom(action)} · 匹配 ${count} 个元素`;
+        return resultsByRule.get(action)!;
       });
       const previous = paused ? pausedRules : rules;
       const changes = actions.filter((a): a is DomAction => a.op !== 'batch' && a.op !== 'remove' && a.op !== 'update');
       const { next, saveResult } = memory.plan(actions, changes, save, previous);
-      // 先核对整批元素和规则，再安装；组更新不会触碰无关的选择器规则。
-      const commit = program.prepare(message.scope, save === 'site' ? [] : actions);
       let committed;
       try {
         if (changes.length && !paused) install(next);
@@ -411,11 +450,13 @@ function documentEffects(href: string, scriptId: string, invalidate: () => void)
       }
       program.refresh();
       let skipped = 0;
-      for (const [i, action] of actions.entries()) if (action.op === 'batch') {
-        const n = committed.duplicates.get(action.name);
-        if (!n) continue;
-        skipped += n;
-        results[i] = `「${action.name}」新增或更新 ${action.items.length - n} 段，${n} 段已有相同内容，沿用原组。`;
+      for (const [group,n] of committed.duplicates) {
+        skipped+=n;
+        const i=actions.findIndex(a=>a.op==='batch' && a.name===group);
+        const current=actions[i];
+        const count=current && 'items' in current ? current.items.length : 0;
+        const detail=`「${group}」新增或更新 ${count} 段，${n} 段已有相同内容，沿用原组。`;
+        if (i>=0) results[i]=detail; else results.push(detail);
       }
       let layoutWarning = '';
       if (committed.blocks.length) {
@@ -433,17 +474,18 @@ function documentEffects(href: string, scriptId: string, invalidate: () => void)
         if (warning) layoutWarning = [layoutWarning, warning].filter(Boolean).join(' ');
         results.push(`网页演示 ${layout} · 实测 ${width}×${height}px · ${seconds ? `${steps} 步 ${seconds} 秒` : '静态'} · ${scene.mode}${issue ? `；${issue}` : '，已挂载'}${ink}${warning ? `；${warning}` : ''}`);
       }
-      const unchanged = skipped && actions.every(a => a.op === 'batch' && committed.duplicates.get(a.name) === a.items.length);
-      const receipt = unchanged ? undefined : await saveResult(committed.written, committed.unsaved, committed.patches);
+      const applied = actions.reduce((n,a)=>n+('items' in a ? a.items.length : 1),0);
+      const receipt = applied ? await saveResult(committed.written, committed.unsaved, committed.patches) : undefined;
       if (!live()) return;
-      notifyChanges();
+      if (applied) notifyChanges();
       if (receipt) results[results.length - 1] += ` · ${receipt}`;
       if (port !== source) return;
       const checkedContrast = actions.some(a => 'items' in a ? a.items.some(item => !item.when && needsContrast(item.style))
         : (a.op === 'style' || a.op === 'theme') && needsContrast(a.style));
       const state = status();
       const warning = [state.memory.warning, layoutWarning].filter(Boolean).join(' ') || undefined;
-      port.postMessage({ type: 'done', id: message.id, ...state, results, warning, skipped, contrastFixes: checkedContrast && fixes ? fixes : undefined });
+      port.postMessage({ type: 'done', id: message.id, ...state, results, warning, skipped, applied, issues,
+        readingChanges: readingChanges(actions), contrastFixes: checkedContrast && fixes ? fixes : undefined });
     } catch (err) {
       if (port === source) port.postMessage({ type: 'error', id: message.id, error: (err as Error).message.slice(0, 240) });
     }

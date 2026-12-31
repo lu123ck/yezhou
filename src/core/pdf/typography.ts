@@ -29,7 +29,7 @@ export interface PagePlan {
   ink?:BackgroundInk;
 }
 interface Span { start: number; end: number }
-interface Slot { box: number[]; bold: boolean; em: number; align:SheetAlign }
+interface Slot { box: number[]; bold: boolean; em: number; align:SheetAlign; anchor?:number[] }
 interface RangePart { line: PdfLine; start: number; end: number }
 export { intersects };
 const inside = ([x,y,w,h]:number[], [a,b,c,d]:number[]) => x>=a-.08 && x+w<=a+c+.08 && y>=b-.08 && y+h<=b+d+.08;
@@ -137,8 +137,10 @@ function flow(page:PdfPage, slots:Slot[], words:{mark:PdfMark;value:string}[], f
   const result:Piece[]=[];
   let index=0, used=0, start=0;
   function finishLine() {
-    const {box,align}=slots[index++];
-    const dx=(box[2]-used)*(align==='center'?.5:align==='right'?1:0);
+    const {box,align,anchor=box}=slots[index++];
+    // 指定对齐时以原段左右边为准，外扩的空白只用于容纳长译文。
+    const offset=anchor[0]-box[0]+(anchor[2]-used)*(align==='center'?.5:align==='right'?1:0);
+    const dx=Math.max(0,Math.min(box[2]-used,offset));
     for (;start<result.length;start++) result[start].box[0]+=dx;
     used=0;
   }
@@ -324,7 +326,7 @@ function fit(page:PdfPage,block:PdfBlock,units:Unit[],layout:Layout,headingLine=
       const frame=all ? frames.get(line):undefined;
       const available=frame?[frame.left,box[1],frame.right-frame.left,box[3]]:box;
       slots.push({box:available,em:line.em,bold:headingLine || !!line.bold || line.em>typical*1.32,
-        align:frame ? !frame.cell && align || frame.align:'left'});
+        align:frame ? !frame.cell && align || frame.align:'left',anchor:align && frame && !frame.cell?block.box:undefined});
     }
     if (words.length && !slots.length || slots.length && !words.length) return false;
     if (slots.length) {

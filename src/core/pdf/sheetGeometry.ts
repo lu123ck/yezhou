@@ -55,6 +55,11 @@ const cells=(b:PdfBlock)=>b.text.includes('\t');
 const spread=(a:number[])=>Math.max(...a)-Math.min(...a);
 const caption=/^(?:(?:fig(?:ure)?\.?|table)\s*(?:[A-Z]?\d|[IVX]+\b)|续?[图表]\s*[一二三四五六七八九十\d])/iu;
 
+// 多行标题和题注仍可整体对齐，不把同宽的普通正文都当成居中标题。
+export function alignable(block:PdfBlock) {
+  return block.lines.length<=2 || block.lines.length<=12 && (block.lines.every(l=>l.bold) || caption.test(block.text));
+}
+
 // 紧排期刊的编号标题有时与正文属于同一个旧句号。只拆本次翻译的工作单元，不改原件锚点。
 export function openingHeading(block:PdfBlock) {
   if (block.lines.length<2 || block.math?.length || cells(block)) return;
@@ -246,7 +251,7 @@ export function sheetFrames(page:PdfPage,figures:PdfMark[],typical:number) {
     const guide=guided?spans.filter(r=>r[0]<=x && end(r)>=x+w && Math.abs(r[1]-b.box[1])<typical*5 &&
       Math.abs(mid(r)-center)<dx*1.5).sort((a,b)=>a[2]-b[2])[0]:undefined;
     const axis=guide?mid(guide):band?(band.left+band.right)/2:50;
-    const isolated=b.lines.length<=2 && b.lines.every(l=>near(mid(l.box),center,dx*.7));
+    const isolated=alignable(b) && b.lines.every(l=>near(mid(l.box),center,dx*.7));
     const centered=isolated && near(axis,center,dx*.86) &&
       (b.lines[0].bold || (b.lines[0].em ?? 0)>typical*1.08 || caption.test(b.text) || w<dx*18 && !band);
     const short=isolated && (centered || b.lines[0].bold || caption.test(b.text) || (b.lines[0].em ?? 0)>typical*1.1);

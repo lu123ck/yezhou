@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "页舟 · AI 侧边栏助手",
   "short_name": "页舟",
-  "version": "1.37.8",
+  "version": "1.38.0",
   "description": "在 Edge 侧边栏里与 AI 对话：读取与检索网页、联网搜索、解析文件、连接 MCP 工具，支持 OpenAI 兼容接口。",
   "minimum_chrome_version": "120",
   "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },

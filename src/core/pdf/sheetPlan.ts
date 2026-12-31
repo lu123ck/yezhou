@@ -5,7 +5,7 @@ import { paragraphFor, paragraphs, sameFormulas } from './paragraphs';
 import type { Decision } from './proofReport';
 import { makePlan, textBoxes, type PagePlan } from './typography';
 import { sentencesFor } from './sentences';
-import { equationLine, figureLabel, separatedPage } from './sheetGeometry';
+import { alignable, equationLine, figureLabel, separatedPage } from './sheetGeometry';
 import { privateParts, privateText, revisionIssue, type PrintedMark, type SheetAlign, type SheetChange } from './sheetTypes';
 
 interface Target {
@@ -89,13 +89,14 @@ function suggestions(reply:string,draft:SheetDraft,decisions:Decision[]) {
   if (!raw) throw new Error('模型回复为空，已保留当前译稿。');
   const changes=new Map<string,Suggestion>(),seen=new Set<string>();
   if (/^(?:OK|无需修改|无修改|无需调整)[。.]?$/i.test(raw)) return {changes,missed:0};
-  if (!raw.includes('|')) throw new Error('校订格式有误，应为「编号 | 对齐 | 译文」。已保留当前译稿。');
+  if (!/[|｜]/.test(raw)) throw new Error('校订格式有误，应为「编号 | 对齐 | 译文」。已保留当前译稿。');
   let missed=0;
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue;
     // 兼容常见 Markdown 外框和全角分隔符。仍然只认三个字段及本页真实编号。
     const row=line.trim().replace(/｜/g,'|').replace(/^\|\s*([^|]+\|[^|]*\|[^|]+)\s*\|$/,'$1');
-    const [id,align,text,...extra]=row.split('|').map(s=>s.trim());
+    const [id,position,text,...extra]=row.split('|').map(s=>s.trim());
+    const align=position?.toLowerCase();
     const target=draft.targets.get(id);
     if (!target) {
       if (/^p\d+b\d+(?:[qrsc]\d+)?$/.test(id)) decisions.push({title:id,after:text,reason:'编号不在本页可校订的译稿中'});
@@ -108,34 +109,50 @@ function suggestions(reply:string,draft:SheetDraft,decisions:Decision[]) {
         reason:'编号重复，冲突的建议都未采用'});missed++;continue;
     }
     seen.add(id);
-    if (extra.length || !text || !['','-','left','center','right'].includes(align) ||
-        text==='-' && (!align || align==='-')) {
+    const valid=align==='left' || align==='center' || align==='right';
+    if (extra.length || !text || text==='-' && !valid) {
       decisions.push({title:id,reason:'缺少有效译文或对齐方式'});missed++;continue;
     }
-    changes.set(id,{target,align:align && align!=='-' ? align as SheetAlign:undefined,text:text==='-'?'':text});
+    if (!valid && align && align!=='-') {
+      decisions.push({title:id,reason:'对齐方式无效，保留原对齐'});missed++;
+    }
+    changes.set(id,{target,align:valid?align:undefined,text:text==='-'?'':text});
   }
   if (!changes.size) throw new Error(invalid);
   return {changes,missed};
 }
 
-// 长句按相邻字符对的重合度筛选，过滤数字相同但内容相距较远的译文。
+// 过滤离题改写和只剩一两个词的概括。允许精简或调整语序，不拿字数推算能否排下。
 function related(previous:string,next:string) {
-  const a=plain(previous),b=plain(next);
+  const letters=(s:string)=>plain(s).replace(/[^\p{L}]/gu,'');
+  const a=letters(previous),b=letters(next);
   if (a.length<10) return true;
-  const words=new Set(Array.from(a.slice(1),(_,i)=>a.slice(i,i+2)));
-  let count=0;
-  for (let i=1;i<b.length;i++) if (words.has(b.slice(i-1,i+1))) count++;
-  return count>=Math.min(a.length,b.length)*.22;
+  const pairs=new Set(Array.from(a.slice(1),(_,i)=>a.slice(i,i+2)));
+  let hits=0;
+  for (let i=1;i<b.length;i++) if (pairs.has(b.slice(i-1,i+1))) hits++;
+  const shorter=Math.min(a.length,b.length);
+  if (hits>=Math.max(2,shorter*.16)) return true;
+  // 中文换序、穿插助词时，相邻字对可能全部断开。
+  const common=new Set(a.match(/\p{Script=Han}/gu));
+  const shared=new Set(Array.from(b).filter(c=>common.has(c)));
+  return shared.size>=Math.max(3,shorter*.35);
 }
 function byBlock(plan:PagePlan,id:string) {return plan.pieces.filter(p=>targetKey(p.mark)===id);}
 function samePosition(a:PagePlan,b:PagePlan,id:string) {
   const before=byBlock(a,id),after=byBlock(b,id);
   return after.length===before.length && after.every((p,i)=>p.box.every((v,j)=>Math.abs(v-before[i].box[j])<.015));
 }
+// 试排字号以原页 pt 计。小字不再缩小；正文可用排字器的全部缩放档，紧邻数字和公式的短语更保守。
+function readable(before:number|undefined,after:number|undefined,cell=false) {
+  const floor=cell?Math.max(8,(before ?? 0)*.85):7.5;
+  return after!==undefined && after+.001>=Math.min(before ?? Infinity,floor);
+}
 function worse(a:PagePlan,b:PagePlan,block:string) {
   if (b.overflow.some(m=>targetKey(m)===block && !a.overflow.some(p=>p.id===m.id && p.cell===m.cell && p.translation===m.translation))) return true;
-  const before=byBlock(a,block),after=byBlock(b,block);
-  return !after.length || before.length>0 && Math.min(...after.map(p=>p.size))<Math.min(...before.map(p=>p.size))*.94;
+  const before=new Map<string,number>();
+  for (const p of byBlock(a,block)) before.set(p.mark.id,Math.min(before.get(p.mark.id) ?? Infinity,p.size));
+  const after=byBlock(b,block);
+  return !after.length || after.some(p=>!readable(before.get(p.mark.id),p.size));
 }
 
 // 同行各格独立量排，只回退溢出或字号明显缩小的单元格。
@@ -152,7 +169,7 @@ function restoreCells(a:PagePlan,b:PagePlan,old:PrintedMark,value:PrintedMark) {
   let missed=0;
   for (const [i,text] of next.entries()) {
     if (text===cells[i]) continue;
-    if (!after.has(i) || after.get(i)!<(before.get(i) ?? 0)*.94) {next[i]=cells[i];missed++;}
+    if (!readable(before.get(i),after.get(i),true)) {next[i]=cells[i];missed++;}
   }
   value.translation=next.join('\t');
   return missed;
@@ -180,7 +197,7 @@ export function reviseSheet(draft:SheetDraft,reply:string,readOnly:string[][]=[]
         plain(text)===plain(target.original) && plain(text)!==plain(target.text)?'建议内容与原文相同':
         !first?'找不到对应的初译':revisionIssue(target.text,text) ||
         (initialIssue?`对照初译：${initialIssue}`:'') ||
-        (!related(target.text,text)?'与当前译文差异过大':'');
+        (!related(target.text,text) || first!==target.text && !related(first,text)?'与现译或初译差异过大':'');
       if (reason) {rejected.set(target.id,reason);missed++;continue;}
       const value={...next.get(mark.id) ?? mark};
       if (cell===undefined) value.translation=text;
@@ -192,14 +209,23 @@ export function reviseSheet(draft:SheetDraft,reply:string,readOnly:string[][]=[]
     }
     if (align && mark.paragraph) {
       const p=paragraphFor(draft.page,mark);
-      if (p && p.runs.length<=2 && (p.bold || p.kind==='caption')) alignment.set(targetKey(mark)!,align);
-    } else if (align && cell===undefined && !block.math?.length && block.lines.length<=2 && block.text.length<240 &&
-        (!mark.sentence || mark.sentence.endsWith('s1')) && (block.lines[0]?.bold || block.lines.length===1 || block.text.length<120)) {
+      if (p && p.runs.length<=12 && (p.bold || p.kind==='caption')) alignment.set(targetKey(mark)!,align);
+    } else if (align && cell===undefined && !block.math?.length && alignable(block) &&
+        (!mark.sentence || mark.sentence.endsWith('s1'))) {
       alignment.set(block.id,align);
     }
   }
   const marks=draft.marks.map(m=>next.get(m.id) ?? m);
-  const textPlan=next.size ? makePlan(draft.page,marks):draft.plan;
+  let textPlan=next.size ? makePlan(draft.page,marks):draft.plan;
+  // 合排失败时排字器会拆回逐句。先撤掉仍然溢出的句子，给同段其余校订一次本地合排机会。
+  const outside=new Set(textPlan.overflow.filter(m=>m.sentence && next.has(m.id)).map(m=>m.id));
+  if (outside.size) {
+    for (const [i,m] of marks.entries()) if (outside.has(m.id)) {
+      marks[i]=draft.marks[i];next.delete(m.id);missed++;
+      if (m.sentence?.endsWith('s1')) alignment.delete(m.block!);
+    }
+    textPlan=next.size?makePlan(draft.page,marks):draft.plan;
+  }
   const failed=new Set<string>();
   let restored=0;
   for (const [i,m] of marks.entries()) if (next.has(m.id)) {
@@ -227,8 +253,10 @@ export function reviseSheet(draft:SheetDraft,reply:string,readOnly:string[][]=[]
       const l=Math.min(...pieces.map(p=>p.box[0])),r=Math.max(...pieces.map(p=>p.box[0]+p.box[2]));
       return Math.abs((l+r-2*x-w)/2);
     };
-    // 调整对齐后若文字中心相对原件的偏差增加超过页面宽度的 0.4%，则沿用原对齐。
-    if (worse(base,trial,id) || distance(trial)>distance(base)+.4) {alignment.delete(id);missed++;}
+    // 以译稿一个字宽和原框宽度为尺。排回原件中心不受限，向外偏移最多放宽到页宽的 3%。
+    const em=Math.min(...byBlock(trial,id).map(p=>p.size))*100/draft.page.width;
+    const tolerance=Math.min(3,Math.max(.6,Math.min(w*.15,em)));
+    if (worse(base,trial,id) || distance(trial)>distance(base)+tolerance) {alignment.delete(id);missed++;}
   }
   const result=keep.map((m,i)=>alignment.has(targetKey(m)!)?tried[i]:m);
   const changed=result.filter((m,i)=>m.translation!==draft.marks[i].translation || m.printAlign!==draft.marks[i].printAlign);

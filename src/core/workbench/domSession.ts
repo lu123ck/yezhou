@@ -4,7 +4,7 @@ import { activeScriptId, loadSettings, resolveModel } from '@/shared/settings';
 import { sectionId } from '@/inject/pageAddress';
 import { isRestrictedUrl } from '@/core/util/text';
 import type { DomReply, DomRule } from './dom';
-import type { DomCommand, DomGroup, FigureView, PageQuery, QueryResult } from './program';
+import type { DomCommand, DomGroup, LayoutReply, FigureView, PageQuery, QueryResult } from './program';
 import type { ItemPage, PageMemory, SaveScope } from './layer';
 
 export interface DomTarget { tab: TabRef; documentId: string; selection?: string; pinFigures?: boolean }
@@ -50,12 +50,12 @@ export interface DomSession {
   release: (scope: string) => void;
   memory?: PageMemory;
   details?: (name: string, offset: number, signal: AbortSignal) => Promise<ItemPage>;
-  change: (actions: DomCommand[], signal: AbortSignal, scope?: string, save?: SaveScope) => Promise<DomReply>;
+  change: (actions: DomCommand[], signal: AbortSignal, scope?: string, save?: SaveScope) => Promise<DomReply & LayoutReply>;
   close: () => void;
 }
 
 type Reply = { type: 'ready'; rules: DomRule[]; groups: DomGroup[]; memory?: PageMemory; figures?: FigureView }
-  | { type: 'done'; groups: DomGroup[]; memory?: PageMemory } & DomReply
+  | { type: 'done'; groups: DomGroup[]; memory?: PageMemory } & DomReply & LayoutReply
   | { type: 'rows'; result: QueryResult } | { type: 'details'; result: ItemPage };
 
 export interface DisplayState { token: string; paused: boolean; busy: boolean }
@@ -141,7 +141,7 @@ export async function connectDom(target: DomTarget, model: ModelRef, baseUrl: st
     return new Promise<Reply>((resolve, reject) => {
       const id = ++serial;
       pending = { resolve, reject, id, type };
-      timer = window.setTimeout(close, 6000);
+      timer = window.setTimeout(close, type === 'done' ? 45000 : 20000);
       try { port.postMessage({ ...message, id }); } catch { close(); }
     }) as Promise<Extract<Reply, { type: T }>>;
   }
@@ -170,7 +170,8 @@ export async function connectDom(target: DomTarget, model: ModelRef, baseUrl: st
     },
     async change(actions, running, scope, save) {
       const reply = await exchange({ type: 'change', actions, scope, save }, 'done', running);
-      return { rules: reply.rules, results: reply.results, skipped: reply.skipped, contrastFixes: reply.contrastFixes, warning: reply.warning };
+      return { rules: reply.rules, results: reply.results, issues: reply.issues, applied: reply.applied, readingChanges: reply.readingChanges,
+        skipped: reply.skipped, contrastFixes: reply.contrastFixes, warning: reply.warning };
     },
   };
   port.onDisconnect.addListener(() => { void chrome.runtime.lastError; close(); });

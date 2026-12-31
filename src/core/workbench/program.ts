@@ -1,5 +1,5 @@
-import { changesFont, checkedDomActions, MAX_COMMANDS, plainLabel, selectorOf, styleOf, type DomAction, type Style } from './dom';
-import { checkedContent, MAX_BLOCKS, MAX_PAGE_TEXT, type ContentBlock } from './content';
+import { changesFont, checkedDomActions, MAX_COMMANDS, noteText, plainLabel, selectorOf, styleOf, type DomAction, type Style } from './dom';
+import { blockSize, checkedContent, MAX_BLOCKS, MAX_PAGE_TEXT, type ContentBlock } from './content';
 import { checkedScene, MAX_SCENES, type Scene, type SceneDrawing } from './scene';
 
 // 只在同一条脚本内传递元素编号。宿主和页面各自校验一次，不接受脚本指定文档或任意属性。
@@ -34,6 +34,8 @@ export interface ElementRow {
   children: number;
   text: string;
   truncated?: boolean;
+  support?: { after: boolean; before: boolean; beside: boolean; replace: boolean; reason?: string };
+  html?: string;
   cells?: string[];
   owner?: string;
   rect: { x: number; y: number; width: number; height: number };
@@ -54,6 +56,7 @@ export interface ManagedItem {
   id?: string;
   scene?: Scene;
   placement?: ContentBlock['placement'] | Scene['placement'];
+  key?: string;
   layout?: string;
   issue?: string;
   drawing?: SceneDrawing;
@@ -77,7 +80,19 @@ export interface DomGroup { name: string; count: number; bindings: number; notes
 export interface Update { op: 'update'; items: Effect[] }
 export type DomCommand = DomAction | Batch | Update | { op: 'remove'; name: string; item?: string };
 export const itemId = /^[a-f0-9]{24}$/;
-export const MAX_EFFECTS = 400;
+export const MAX_EFFECTS = 3000;
+export const MAX_GROUPS = 128;
+export const MAX_GROUP_NAME = 128;
+export const MAX_BUTTONS = 240;
+export const MAX_BUTTON_LABEL = 240;
+export const MAX_QUERY_ROWS = 6000;
+export const MAX_REFS = 16000;
+export const MAX_QUERY_CHARS = 16_000_000;
+export const MAX_SCAN = 100000;
+export const MAX_QUERY_TEXT = 256000;
+export const MAX_TEXT_OFFSET = 2_000_000;
+export interface LayoutIssue { at: number; reason: string; tag?: string; adjusted?: true }
+export interface LayoutReply { issues?: LayoutIssue[]; applied?: number; readingChanges?: string }
 type Refs = Pick<ReadonlySet<string>, 'has'>;
 
 function fields(value: unknown, keys: string[]) {
@@ -99,36 +114,36 @@ export function checkedQuery(raw: unknown, refs: Refs): DomQuery {
   const q = fields(raw, ['selector','within','closest','limit','offset','textLimit','textOffset','missing']);
   return {
     selector: selectorOf(q.selector),
-    ...(q.missing !== undefined && { missing: plainLabel(q.missing, 40, '操作组名') }),
-    ...(q.textOffset !== undefined && { textOffset: number(q.textOffset, 0, 64000, 0) }),
+    ...(q.missing !== undefined && { missing: plainLabel(q.missing, MAX_GROUP_NAME, '操作组名') }),
+    ...(q.textOffset !== undefined && { textOffset: number(q.textOffset, 0, MAX_TEXT_OFFSET, 0) }),
     within: q.within === undefined ? undefined : reference(q.within, refs),
     closest: q.closest === undefined ? undefined : selectorOf(q.closest),
-    offset: number(q.offset, 0, 20000, 0), limit: number(q.limit, 1, 2400, 60), textLimit: number(q.textLimit, 0, 32000, 512),
+    offset: number(q.offset, 0, MAX_SCAN, 0), limit: number(q.limit, 1, MAX_QUERY_ROWS, 60), textLimit: number(q.textLimit, 0, MAX_QUERY_TEXT, 512),
   };
 }
 export function itemQuery(raw: unknown, selections: boolean) {
   const q = fields(raw, ['items','group','offset','limit','textLimit']);
   if (q.items !== true) throw new Error('已有内容查询接口：await dom.items(group?,options?)。');
-  return { items: true as const, group: q.group === undefined ? undefined : plainLabel(q.group, 40, '操作组名'), selections,
-    ...(q.offset !== undefined && { offset: number(q.offset, 0, 2000, 0) }),
-    ...(q.limit !== undefined && { limit: number(q.limit, 1, 1200, 60) }),
-    ...(q.textLimit !== undefined && { textLimit: number(q.textLimit, 0, 32000, 1000) }) };
+  return { items: true as const, group: q.group === undefined ? undefined : plainLabel(q.group, MAX_GROUP_NAME, '操作组名'), selections,
+    ...(q.offset !== undefined && { offset: number(q.offset, 0, MAX_REFS, 0) }),
+    ...(q.limit !== undefined && { limit: number(q.limit, 1, MAX_QUERY_ROWS, 60) }),
+    ...(q.textLimit !== undefined && { textLimit: number(q.textLimit, 0, MAX_QUERY_TEXT, 1000) }) };
 }
 
 function buttonOf(value: unknown, previous?: InlineButton): InlineButton {
   const b = fields(value, ['label','confirm','title','info']);
   const button: InlineButton = {};
-  if (b.label !== undefined) button.label = plainLabel(b.label, 80, '按钮文字');
-  if (b.title !== undefined) button.title = plainLabel(b.title, 80, '介绍标题');
+  if (b.label !== undefined) button.label = plainLabel(b.label, MAX_BUTTON_LABEL, '按钮文字');
+  if (b.title !== undefined) button.title = plainLabel(b.title, MAX_BUTTON_LABEL, '介绍标题');
   if (b.info !== undefined) {
     if (b.confirm !== undefined) throw new Error('介绍弹窗 info 和确认框 confirm 二选一。');
-    if (typeof b.info !== 'string' || b.info.length > 2000 || !b.info.trim() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\p{Bidi_Control}]/u.test(b.info)) {
-      throw new Error('介绍正文应为 1–2000 个字符的普通文字，可分段。');
+    if (typeof b.info !== 'string' || b.info.length > 16000 || !b.info.trim() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\p{Bidi_Control}]/u.test(b.info)) {
+      throw new Error('介绍正文应为 1–16000 个字符的普通文字，可分段。');
     }
     button.info = b.info.trim().replace(/\r\n?/g, '\n');
   } else if (b.title !== undefined) {
     if (!previous?.info || b.confirm !== undefined) throw new Error('介绍标题须搭配 info 正文。');
-  } else if (b.confirm !== undefined) button.confirm = plainLabel(b.confirm, 240, '确认提示');
+  } else if (b.confirm !== undefined) button.confirm = plainLabel(b.confirm, 500, '确认提示');
   return button;
 }
 
@@ -151,7 +166,7 @@ function effect(raw: unknown, refs: Refs, managed?: ReadonlyMap<string, ManagedI
     return item;
   }
   if (a.style !== undefined) item.style = styleOf(a.style);
-  if (a.note !== undefined) item.note = plainLabel(a.note, 160, '批注');
+  if (a.note !== undefined) item.note = noteText(a.note);
   if (a.hide !== undefined) {
     if (a.hide !== true || item.note || item.style) throw new Error('hide 仅接受 true，与同项的 style、note 互斥。');
     item.hide = true;
@@ -182,7 +197,7 @@ export function checkedCommands(raw: unknown[], refs: Refs, managed?: ReadonlyMa
       return action;
     }
     const data = fields(value, op === 'update' ? ['op','items'] : op === 'batch' ? ['op','name','items'] : ['op','name','item']);
-    const name = op !== 'update' ? plainLabel(data.name, 40, '操作组名') : '';
+    const name = op !== 'update' ? plainLabel(data.name, MAX_GROUP_NAME, '操作组名') : '';
     if (op !== 'remove') {
       if (!Array.isArray(data.items) || !data.items.length || data.items.length > MAX_BLOCKS + MAX_EFFECTS) {
         throw new Error(`操作组需要有效项目，普通标记每页最多 ${MAX_EFFECTS} 项，正文最多 ${MAX_BLOCKS} 块。`);
@@ -194,7 +209,7 @@ export function checkedCommands(raw: unknown[], refs: Refs, managed?: ReadonlyMa
         return item;
       });
       buttons += items.filter(i => i.button).length;
-      if (buttons > 20) throw new Error('一次脚本最多创建或更新 20 个按钮。');
+      if (buttons > MAX_BUTTONS) throw new Error(`一次脚本最多创建或更新 ${MAX_BUTTONS} 个按钮。`);
       if (items.some(i => i.when && managed?.has(i.when.trigger))) throw new Error('触发器仅支持网页原有元素。');
       // 兼容同轮 selection + apply 写法，已挂载对象按原位更新处理，保留原组。
       if (op === 'update' || items.some(i => managed?.has(i.target))) {
@@ -213,11 +228,6 @@ export function checkedCommands(raw: unknown[], refs: Refs, managed?: ReadonlyMa
         }
         return { op: 'update', items };
       }
-      if (items.some(i => i.scene) && !items.every(i => i.scene)) throw new Error('演示组仅支持演示项。');
-      if (items.some(i => i.content)) {
-        if (!items.every(i => i.content)) throw new Error('内容组仅支持内容块，按原文位置增量保存。');
-        if (new Set(items.map(i => i.target)).size !== items.length) throw new Error('同组内每个原文位置只能提交一段内容。');
-      }
       return { op, name: uniqueName(name), items };
     }
     if (data.item !== undefined) {
@@ -227,21 +237,20 @@ export function checkedCommands(raw: unknown[], refs: Refs, managed?: ReadonlyMa
     return { op, name: uniqueName(name) };
   });
   let characters = 0;
-  for (const a of actions) if ('items' in a) for (const item of a.items) characters += item.content?.text?.length ?? 0;
+  for (const a of actions) if ('items' in a) for (const item of a.items) if (item.content) characters += blockSize(item.content);
   if (characters > MAX_PAGE_TEXT) throw new Error('本页正文最多 200 万字符。');
-  if (updated.size && (actions.some(a => a.op === 'restore' && !a.selector) || [...updated.values()].some(group => names.has(group)))) {
+  if (updated.size && (actions.some(a => a.op === 'restore' && !a.selector) || actions.some(a =>
+    (a.op === 'remove' || (a.op === 'batch' && !a.items.some(i=>i.content))) && [...updated.values()].includes(a.name)))) {
     throw new Error('同一批内，原位更新与还原全部、撤销或替换同组互斥。');
   }
   return actions;
 }
 export function groupSummary({ name, items }: Pick<Batch, 'name' | 'items'>): DomGroup {
   const scenes = items.filter(i => i.scene).length;
-  if (scenes) return { name, scenes, count: scenes, styled: 0, bindings: 0, notes: 0, hidden: 0 };
   const contents = items.filter(i => i.content).length;
-  if (contents) return { name, contents, count: contents, styled: 0, bindings: 0, notes: 0, hidden: 0 };
   const buttons = items.filter(i => i.button).length;
   const infos = items.filter(i => i.button?.info).length;
-  return { name, count: items.length, bindings: items.filter(i => i.when).length, notes: items.filter(i => i.note).length,
+  return { name, ...(contents && { contents }), ...(scenes && { scenes }), count: items.length, bindings: items.filter(i => i.when).length, notes: items.filter(i => i.note).length,
     hidden: items.filter(i => i.hide).length, styled: items.filter(i => i.style).length, ...(buttons ? { buttons } : {}), ...(infos ? { infos } : {}) };
 }
 export function groupLabel(g: DomGroup) {
@@ -254,6 +263,7 @@ export function readingChanges(actions: DomCommand[]) {
   function record(style?: Style, note?: string) {
     if (style) {
       if (changesFont(style)) changed.add('字体');
+      if (Object.keys(style).some(k => !changesFont({[k]:style[k]}) && !['color','backgroundColor','textDecorationColor','textDecorationLine'].includes(k))) changed.add('布局');
       if (style.color || style.backgroundColor || style.textDecorationColor) changed.add('配色');
       if (style.textDecorationLine) changed.add('文字装饰');
     }

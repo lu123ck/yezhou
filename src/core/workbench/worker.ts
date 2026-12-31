@@ -1,12 +1,12 @@
 import { checkedMediaJob, frameJob } from './files';
-import { MEDIA_TIMEOUT, SCRIPT_LOCAL_TIMEOUT, SCRIPT_TIMEOUT, type MediaJob, type MediaResult, type ScriptJob, type ScriptResult, type WorkFile } from './protocol';
+import { MEDIA_TIMEOUT, SCRIPT_QUERY, SCRIPT_LOCAL_TIMEOUT, SCRIPT_TIMEOUT, type MediaJob, type MediaResult, type ScriptJob, type ScriptResult, type WorkFile } from './protocol';
 
 type Query = (raw: unknown) => Promise<unknown>;
 
 async function answer(request: string, query?: Query) {
   try {
     if (!query) throw new Error('查询需要连接到目标页面并开启「分段阅读」。');
-    if (request.length > 1024) throw new Error('单次查询参数最多 1024 字符。');
+    if (request.length > SCRIPT_QUERY) throw new Error(`单次查询参数最多 ${SCRIPT_QUERY} 字符。`);
     return JSON.stringify({ result: await query(JSON.parse(request)) });
   } catch (err) {
     return JSON.stringify({ error: String((err as Error)?.message || err || '网页查询失败。').slice(0, 1200) });

@@ -1,15 +1,15 @@
-import { checkedQuery, itemQuery, type ElementRow, type ManagedItem, type QueryResult } from '@/core/workbench/program';
-import { exclude } from './domElements';
+import { MAX_SCAN, MAX_QUERY_CHARS, MAX_REFS, checkedQuery, itemQuery, type ElementRow, type ManagedItem, type QueryResult } from '@/core/workbench/program';
+import { readingExclude as exclude, closedDetails } from './readingScope';
 import { imageSignature } from './locator';
 import { graphicIndex } from './resources';
 import type { FigureView } from '@/core/workbench/program';
-import { isBlockSource } from './readingBlock';
+import { blockSupport, isBlockSource } from './readingBlock';
 import { readingSurface } from './contrast';
 import type { TextAnchor } from './textAnchor';
 
 const skip = `${exclude},[hidden],[inert],[aria-hidden=true i],script,style,template,noscript,head`;
 const visible = (el: Element): el is HTMLElement => el instanceof HTMLElement && el.isConnected && el.getRootNode() === document
-  && !el.closest(skip) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+  && !el.closest(skip) && !closedDetails(el) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
   && !/^(circle|disc|square)$/.test(getComputedStyle(el).getPropertyValue('-webkit-text-security'));
 
 const nativeRoles: Record<string, string> = {
@@ -42,7 +42,7 @@ function content(el: HTMLElement, limit: number) {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let text = '', visited = 0;
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (++visited > 500 || text.length > limit) return { text: text.slice(0, limit), truncated: true };
+    if (++visited > 5000 || text.length > limit) return { text: text.slice(0, limit), truncated: true };
     const parent = n.parentElement;
     if (!parent) continue;
     if (parent instanceof MathMLElement) {
@@ -61,7 +61,7 @@ function row(el: HTMLElement, ref: string, textLimit: number, offset = 0): Eleme
   if (offset) slice.text = slice.text.slice(offset);
   const css = getComputedStyle(el);
   const result: ElementRow = {
-    ref, tag: el.localName, ...semantics(el),
+    ref, tag: el.localName, support: blockSupport(el), ...semantics(el),
     classes: Array.from(el.classList).filter(c => /^[\p{L}_][\p{L}\p{N}_-]{0,48}$/u.test(c) && label(c)).slice(0, 6),
     children: el.childElementCount, ...slice,
     rect: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
@@ -83,8 +83,8 @@ function row(el: HTMLElement, ref: string, textLimit: number, offset = 0): Eleme
     result.cells = [];
     let remaining = textLimit;
     for (const cell of el.cells) {
-      if (result.cells.length >= 40 || remaining <= 0) { result.truncated = true; break; }
-      const part = visible(cell) ? content(cell, Math.min(remaining, 512)) : { text: '' };
+      if (result.cells.length >= 300 || remaining <= 0) { result.truncated = true; break; }
+      const part = visible(cell) ? content(cell, Math.min(remaining, 8192)) : { text: '' };
       if (part.truncated) result.truncated = true;
       result.cells.push(part.text); remaining -= part.text.length;
     }
@@ -108,6 +108,7 @@ function context(el: HTMLElement, anchor?: TextAnchor, mounted?: InlineTarget) {
   if (!visible(block)) return;
   if (!anchor) return content(block, 360).text;
   const { start, end, text } = anchor;
+  if (text.length >= 358) return;
   const budget = Math.floor((360 - text.length - 2) / 2);
   function around(before: boolean) {
     const node = mounted ? (before ? mounted.element : mounted.last ?? mounted.element) : (before ? start.node : end.node);
@@ -155,7 +156,7 @@ export function pinFigures() {
     candidates.push({ el, area: w*h, rect: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } });
   }
   candidates.sort((a,b) => b.area - a.area);
-  const entries = candidates.slice(0, 12).map(({el,rect}) => ({el, index:graphicIndex(el), rect, parent:el.parentElement, key:imageSignature(el)}));
+  const entries = candidates.slice(0, 48).map(({el,rect}) => ({el, index:graphicIndex(el), rect, parent:el.parentElement, key:imageSignature(el)}));
   const view: FigureView = { width, height, more: candidates.length > entries.length || scanned > 10000 || undefined,
     images: entries.map(({el,rect,index}) => ({index, rect, width:el.naturalWidth, height:el.naturalHeight, alt:label(el.alt)})) };
   return { view, get(index: number) {
@@ -177,8 +178,8 @@ export function elementQuery(inline: () => Iterable<InlineTarget>, figures?: Ret
   const objectIds = new WeakMap<HTMLElement, string>();
   const ids = new WeakMap<HTMLElement, string>();
   const prefix = crypto.getRandomValues(new Uint32Array(2)).join('-');
-  let remaining = 1_500_000;
-  const refLimit = 2400;
+  let remaining = MAX_QUERY_CHARS;
+  const refLimit = MAX_REFS;
   function remember(el: HTMLElement) {
     const existing = ids.get(el);
     if (existing) return existing;
@@ -196,8 +197,8 @@ export function elementQuery(inline: () => Iterable<InlineTarget>, figures?: Ret
     }
     if (!target || !visible(target.el) || target.el.parentElement !== target.parent || target.signature !== signature(target.el)
       || (anchors.has(ref) && !anchors.get(ref)!.valid())) {
-      if (anchors.has(ref)) throw new Error('原选文已失效，这批改动未应用。');
-      throw new Error('目标元素已变更、失效或不再可见。未应用这批改动。');
+      if (anchors.has(ref)) throw new Error('原选文已失效。');
+      throw new Error('目标元素已变更、失效或不再可见。');
     }
     return target.el;
   }
@@ -215,6 +216,7 @@ export function elementQuery(inline: () => Iterable<InlineTarget>, figures?: Ret
       objects.set(ref, entry);
     }
     const item = row(element, ref, 0);
+    delete item.support;
     item.managed = entry.measure ? { ...meta, ...entry.measure() } : meta;
     if (meta.kind === 'content') {
       const text = element.shadowRoot?.textContent ?? '';
@@ -243,7 +245,7 @@ export function elementQuery(inline: () => Iterable<InlineTarget>, figures?: Ret
       for (const entry of inline()) {
         if ((!selections && entry.anchor) || (group !== undefined && group !== entry.meta.group)) continue;
         if (index++ < offset) continue;
-        if (rows.length >= limit || size >= 200000) return { items: rows, next: index - 1 };
+        if (rows.length >= limit || size >= 800000) return { items: rows, next: index - 1 };
         const item = existing(entry, textLimit);
         if (item) { rows.push(item); size += JSON.stringify(item).length; }
       }
@@ -280,10 +282,10 @@ export function elementQuery(inline: () => Iterable<InlineTarget>, figures?: Ret
     }
     let index = 0, scanned = 0, size = 0;
     for (const el of root.querySelectorAll(q.selector)) {
-      if (++scanned > 20000) throw new Error('候选元素太多，已超过 20000 个。');
+      if (++scanned > MAX_SCAN) throw new Error(`已扫描 ${MAX_SCAN} 个候选元素。`);
       if (!visible(el) || isBlockSource(el) || done.has(el)) continue;
       if (index++ < q.offset) continue;
-      if (items.length >= q.limit || size >= 400000) return { items, next: q.offset + items.length };
+      if (items.length >= q.limit || size >= 1_500_000) return { items, next: q.offset + items.length };
       const item = row(el, remember(el), q.textLimit, q.textOffset);
       if (q.closest) {
         const owner = el.closest(q.closest);

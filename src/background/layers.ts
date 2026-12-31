@@ -101,7 +101,7 @@ async function layers(msg: Request, sender: chrome.runtime.MessageSender) {
   try { data = checkedLayer(msg.data, site); }
   catch { return { error: '这批改动未通过校验，未保存。' }; }
   const size = new TextEncoder().encode(JSON.stringify(data)).length;
-  if (size > 8 * 1024 * 1024) return { error: quota };
+  if (size > 16 * 1024 * 1024) return { error: quota };
   const key = site ? siteKey : id;
   const tx = db.transaction(['directory','layers'], 'readwrite');
   const index = tx.objectStore('directory'), content = tx.objectStore('layers');
@@ -115,7 +115,7 @@ async function layers(msg: Request, sender: chrome.runtime.MessageSender) {
   } else {
     const entries = await index.getAll();
     const bytes = entries.reduce((sum, e) => e.id !== key ? sum + e.size : sum, size);
-    if (bytes > 128 * 1024 * 1024 || (!current && entries.length >= 1500)) return { error: quota };
+    if (bytes > 256 * 1024 * 1024 || (!current && entries.length >= 5000)) return { error: quota };
     const title = site ? '网站阅读样式' : (tab.title || '').replace(/https?:\/\/\S+|[\p{Cc}\p{Bidi_Control}]/gu,' ').trim().slice(0,100) || host;
     const meta: Directory = { id: key, route: site ? siteKey : route, origin, revision, site: host, title,
       count: layerCount(data), scope: msg.scope, updated: Date.now(), size };
