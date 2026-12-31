@@ -1,0 +1,31 @@
+.pdf-export {
+  width: min(420px, 100vw - 24px); max-width: none; max-height: calc(100dvh - 24px);
+  padding: 0; border: 1px solid var(--line); border-radius: 13px; color: var(--ink);
+  background: var(--surface); box-shadow: 0 14px 50px var(--shadow); overscroll-behavior: contain;
+}
+.pdf-export::backdrop { background: #13201f80; }
+.pdf-export form { padding: clamp(14px, 4vw, 22px); display: grid; gap: 17px; font-size: 13px; }
+.pdf-export :is(header,footer) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pdf-export header { justify-content: space-between; }
+.pdf-export h2 { font-size: 17px; font-weight: 650; }
+.pdf-export-field { display: grid; gap: 7px; font-weight: 600; min-width: 0; }
+.pdf-export :is(select,input) {
+  width: 100%; padding: 8px 10px; color: var(--ink); background: var(--paper); font: inherit;
+  font-weight: 400; border: 1px solid var(--edge); border-radius: 7px;
+}
+.pdf-export .pdf-export-notes { display: flex; gap: 6px; align-items: center; }
+.pdf-export .pdf-export-notes input { width: 15px; height: 15px; margin: 0; }
+.pdf-export [role=group] { display: flex; padding: 3px; background: var(--desk); border-radius: 9px; gap: 2px; }
+.pdf-export [data-export-scope] { flex: 1 0 0; padding-inline: 3px; font-variant-numeric: tabular-nums; }
+.pdf-export [data-export-scope][aria-pressed=true] {
+  color: var(--accent); background: var(--surface); box-shadow: 0 1px 4px var(--shadow); font-weight: 650;
+}
+.pdf-export p { border-left: 2px solid var(--edge); padding-left: 11px; color: var(--muted); line-height: 1.7; overflow-wrap: anywhere; }
+.pdf-export [role=alert] { border-color: #c67a21; color: var(--ink); }
+.pdf-export footer { border-top: 1px solid var(--line); padding-top: 14px; justify-content: flex-end; }
+.pdf-export footer span { margin-right: auto; color: var(--muted); font-size: 12px; }
+.pdf-export [data-action=export-download] { min-height: 36px; padding-inline: 13px; }
+@media (max-width: 380px) {
+  .pdf-export footer span { flex-basis: 100%; }
+  .pdf-export [data-export-scope] { font-size: 12px; }
+}

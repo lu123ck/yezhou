@@ -1,0 +1,61 @@
+/* 原文重排是一篇连续文章，页号留在工具栏；段旁只在核对原件或做笔记时出现。 */
+.flow-track[data-web=true] { padding-block: clamp(22px,4vw,56px) 0; color: var(--ink); }
+.flow-track[data-web=true] article:not(:last-of-type) { padding: 0; }
+.flow-track[data-web=true] .flow-break { display: none; }
+.flow-track[data-web=true] .flow-paragraph { padding-block: .56em; }
+.flow-track[data-web=true] .flow-source { color: var(--ink); line-height: var(--leading); text-wrap: pretty; }
+.flow-track[data-web=true] [data-kind=title] .flow-source { font-size: clamp(26px,3.15vw,calc(var(--original-size) * 2.18)); line-height: 1.17; text-wrap: balance; }
+.flow-track[data-web=true] [data-kind=heading] { padding: 1.85em 0 .45em; }
+.flow-track[data-web=true] article[data-journal] :is([data-kind=title],[data-kind=heading],[data-role=translatedTitle]) .flow-source { font-family:var(--chinese-face); line-height:1.4; }
+.flow-track[data-web=true] article[data-journal] [data-kind=title] .flow-source { font-size:clamp(26px,2.55vw,calc(var(--original-size) * 2.08)); }
+.flow-track[data-web=true] article[data-journal] [data-kind=caption] .flow-source { text-align:center; font: 600 max(14px, var(--original-size) * .88)/1.55 var(--chinese-face); }
+.flow-track[data-web=true] article[data-journal] .flow-source { line-break:strict; }
+.flow-track[data-web=true] article[data-journal] .flow-cite { vertical-align:super; font-size:.72em; line-height:1; }
+@media (min-width:740px) {
+  .flow-track[data-web=true] article[data-journal] [data-kind=body]:not([data-byline],[data-role=translatedTitle]) .flow-source { text-align:justify; }
+}
+.flow-track[data-web=true] :is([data-kind=heading],[data-role=translatedTitle]) .flow-source { line-height: 1.3; text-wrap: balance; }
+.flow-track[data-web=true] [data-role=subheading] { padding-top: 1em; }
+.flow-track[data-web=true] [data-role=subheading] .flow-source { color: var(--accent); }
+.flow-track[data-web=true] [data-role=minorheading] { padding-block: .8em .2em; }
+.flow-track[data-web=true] [data-role=translatedTitle] { padding: 1.6em 0 .45em; }
+.flow-track[data-web=true] [data-byline] { padding: .43em 0 1.4em; margin-bottom: 1.45em; }
+.flow-track[data-web=true] [data-byline] .flow-source { color: var(--muted); line-height: 1.55; }
+.flow-track article[data-journal] [data-byline]:has(+ [data-byline]) { padding-bottom: 0; margin-bottom: 0; border: 0; }
+.flow-track article[data-journal] [data-kind=caption]:has(+ [data-kind=table]) { padding-block: 1.1em .36em; }
+.flow-track article[data-journal] [data-kind=caption] + [data-kind=table] { padding-top: 0; }
+.flow-track[data-web=true] [data-role=abstract] { padding-top: 0; }
+.flow-track[data-web=true] :is([data-role=keywords],[data-kind=caption]) .flow-source { font-size: max(14px, var(--original-size) * .9); line-height: 1.6; color: var(--source); }
+.flow-track[data-web=true] [data-role=keywords] { padding-bottom: 1.35em; border-bottom: 1px solid var(--line); }
+.flow-track[data-web=true] [data-kind=caption] { padding-block: .12em 1em; }
+.flow-track[data-web=true] [data-kind=reference] .flow-source { line-height: 1.6; }
+.flow-track[data-web=true] [data-kind=formula] { padding-block: .22em; }
+.pdf-reader[data-layout=web] .flow-image[data-crop=formula] { background: transparent; }
+.pdf-reader[data-layout=web][data-theme=dark] .flow-image[data-crop=formula] canvas { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
+.pdf-reader[data-layout=web][data-theme=sage] .flow-image[data-crop=formula] canvas { mix-blend-mode: multiply; }
+.flow-track[data-web=true] :is([data-kind=image],[data-kind=table]) { padding-block: 1.2em; }
+.flow-track[data-web=true] .flow-paragraph:not(:hover,:focus-within) [data-source-page] { opacity: 0; }
+.flow-track[data-web=true] .article-notes { color: var(--muted); padding: .2em 0 .5em; font-size: 12px; }
+.article-notes summary { cursor: pointer; width: fit-content; padding-block: 4px; }
+.article-notes summary:hover { color: var(--accent); }
+.flow-track[data-web=true] .article-notes .flow-source { font: 400 13px/1.62 var(--chinese-face); color: var(--muted); }
+.pdf-reader :is(.flow-entries,.pdf-results) > button[data-level] { align-items: baseline; gap: 8px; }
+.pdf-reader button[data-outline-page] > span { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.pdf-reader button[data-outline-page] > small { flex: none; white-space: nowrap; }
+.pdf-reader :is(.flow-entries,.pdf-results) button[data-child] { padding-left: 22px; font-size: 13px; }
+.pdf-reader :is(.flow-entries,.pdf-results) button[data-level="3"] { padding-left: 34px; }
+.flow-track[data-web=true] [data-kind=reference] .flow-math { text-indent: 0; }
+@media (max-width: 650px) {
+  .flow-track[data-web=true] .flow-margin { position: absolute; right: 0; bottom: 100%; margin: 0; background: var(--paper); z-index: 1; }
+  .flow-track[data-web=true] .flow-paragraph:not(:hover,:focus-within) .flow-margin:not(:has([data-noted])) { opacity: 0; }
+  .flow-track[data-web=true] .flow-source { text-wrap: wrap; }
+}
+@media (max-width: 1140px) {
+  .pdf-reader .pdf-modes button { padding-inline: 5px; }
+}
+@media (min-width: 1011px) and (max-width: 1100px), (min-width: 1251px) and (max-width: 1340px) {
+  .pdf-brand strong, .pdf-actions .pdf-wide-label { display: none; }
+}
+@media (max-width: 370px) {
+  .pdf-reader .pdf-modes button { font-size: 12px; padding-inline: 2px; }
+}
